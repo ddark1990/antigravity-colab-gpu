@@ -73,13 +73,6 @@ interface HistoryPoint {
   active: number;
 }
 
-interface TimingRow {
-  name: string;
-  updated: string;
-  total_s: number | null;
-  stages: Record<string, number>;
-}
-
 interface Snapshot {
   cli_installed: boolean;
   authenticated: boolean;
@@ -95,20 +88,25 @@ interface Snapshot {
   recent_activity: ActivityItem[];
   gpu_tiers: GpuTier[];
   history: HistoryPoint[];
-  timings: TimingRow[];
   error: string | null;
 }
 
-const app = new App({ name: 'Colab GPU', version: '0.2.0' }, {});
+const app = new App({ name: 'Colab GPU', version: '1.0.0' }, {});
 let selectedGpu = 'T4';
 let busy = false;
 let pollTimer: number | null = null;
-let inspectedSession: string | null = null;
-let inspectedIsActive = false;
+let latestSnap: Snapshot | null = null;
+let activeTab = 'overview';
+let selectedSession: string | null = null;
+let selectedSessionEvents: LogEvent[] = [];
+let logFilter = 'work';
+let feedFilter = 'all';
+let feedQuery = '';
 
+const isDemo = new URLSearchParams(window.location.search).get('demo') === '1';
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 
-function escapeHtml(s: string): string {
+function esc(s: string): string {
   return String(s ?? '').replace(/[&<>"']/g, (c) => (
     { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c] || c
   ));
@@ -124,62 +122,21 @@ function hideBanner() {
   $('banner').className = 'banner';
 }
 
-function renderGpuPills() {
-  const gpus = [
-    { id: 'T4', label: 'T4 16GB' },
-    { id: 'L4', label: 'L4 24GB' },
-    { id: 'G4', label: 'G4 96GB' },
-    { id: 'A100', label: 'A100 80GB' },
-    { id: 'H100', label: 'H100 80GB' },
-    { id: 'CPU', label: 'CPU' },
-  ];
-  const wrap = $('gpuPills');
-  wrap.innerHTML = '';
-  for (const g of gpus) {
-    const btn = document.createElement('button');
-    btn.type = 'button';
-    btn.className = `gpu-pill${selectedGpu === g.id ? ' active' : ''}`;
-    btn.textContent = g.label;
-    btn.onclick = () => {
-      selectedGpu = g.id;
-      renderGpuPills();
-    };
-    wrap.appendChild(btn);
-  }
-}
-
-function renderSparkline(history: HistoryPoint[]) {
-  const svg = $('sparkSvg');
-  if (!history || history.length < 2) {
-    svg.innerHTML = `<text x="200" y="34" text-anchor="middle" fill="#8d9bb0" font-size="11">Collecting live samples (${history?.length ?? 0}/2)...</text>`;
-    return;
-  }
-  const vals = history.map((h) => h.rate);
-  const maxV = Math.max(2, ...vals) * 1.15;
-  const pts = vals.map((v, i) => {
-    const x = (i / (vals.length - 1)) * 392 + 4;
-    const y = 54 - (v / maxV) * 44;
-    return `${x.toFixed(1)},${y.toFixed(1)}`;
+function switchTab(tab: string) {
+  activeTab = tab;
+  document.querySelectorAll('.tab').forEach((el) => {
+    el.classList.toggle('active', (el as HTMLElement).dataset.tab === tab);
   });
-  const area = `4,54 ${pts.join(' ')} 396,54`;
-  svg.innerHTML = `
-    <defs>
-      <linearGradient id="sp" x1="0" y1="0" x2="0" y2="1">
-        <stop offset="0%" stop-color="#22d3ee" stop-opacity="0.35"/>
-        <stop offset="100%" stop-color="#22d3ee" stop-opacity="0.0"/>
-      </linearGradient>
-    </defs>
-    <polygon points="${area}" fill="url(#sp)"/>
-    <polyline points="${pts.join(' ')}" fill="none" stroke="#22d3ee" stroke-width="2" stroke-linejoin="round"/>
-  `;
-  $('sparkHint').textContent = `${history.length} samples (peak ${Math.max(...vals).toFixed(2)} CU/hr)`;
+  document.querySelectorAll('.panel').forEach((el) => {
+    el.classList.toggle('active', el.id === `panel-${tab}`);
+  });
+  if (tab === 'sessions' && !selectedSession && latestSnap) {
+    const merged = getMergedSessions(latestSnap);
+    if (merged.length > 0) selectSession(merged[0].name, merged[0].is_active);
+  }
 }
 
-function renderWorkTable(snap: Snapshot) {
-  const wb = $('workBody');
-  wb.innerHTML = '';
-
-  // Merge active CLI sessions not yet in history + all work_sessions
+function getMergedSessions(snap: Snapshot): WorkSession[] {
   const rows: WorkSession[] = [...(snap.work_sessions || [])];
   const known = new Set(rows.map((r) => r.name));
   for (const s of snap.sessions || []) {
@@ -190,7 +147,7 @@ function renderWorkTable(snap: Snapshot) {
         shape: 'STANDARD',
         endpoint: s.details || '',
         is_active: true,
-        started: 'Active',
+        started: 'Active now',
         ended: 'Running now',
         duration_s: null,
         duration_fmt: s.duration_fmt || 'Live',
@@ -205,106 +162,404 @@ function renderWorkTable(snap: Snapshot) {
       });
     }
   }
+  return rows;
+}
 
-  if (rows.length === 0) {
-    wb.innerHTML = `<tr><td colspan="8" class="empty">No active or logged Colab sessions found yet. Launch a VM above or run <code>colab new</code>.</td></tr>`;
-    return;
-  }
-
-  for (const r of rows) {
-    const tr = document.createElement('tr');
-    tr.className = 'clickable';
-    tr.onclick = () => openSessionInspector(r.name, r.is_active);
-
-    const statusBadge = r.is_active
-      ? `<span class="chip live">● LIVE</span>`
-      : r.last_status === 'err'
-        ? `<span class="chip err">STOPPED · ERR</span>`
-        : `<span class="chip ok">COMPLETED</span>`;
-
-    const gpuCls = r.gpu === 'CPU' ? 'chip cpu' : 'chip';
-    const ioSummary = `${r.exec_count} run${r.exec_count === 1 ? '' : 's'} · ↑${r.upload_count} ↓${r.download_count}`;
-    const cuTxt = r.est_cu > 0 ? `~${r.est_cu.toFixed(2)} CU` : (r.gpu === 'CPU' ? '0.00' : '--');
-
-    tr.innerHTML = `
-      <td><b>${escapeHtml(r.name)}</b><div style="font-size:10.5px;color:var(--muted)">${escapeHtml(r.started)}</div></td>
-      <td>${statusBadge}</td>
-      <td><span class="${gpuCls}">${escapeHtml(r.gpu)}</span></td>
-      <td style="font-variant-numeric:tabular-nums">${escapeHtml(r.duration_fmt)}</td>
-      <td style="font-variant-numeric:tabular-nums">${escapeHtml(cuTxt)}</td>
-      <td style="color:var(--muted);white-space:nowrap">${escapeHtml(ioSummary)}</td>
-      <td style="max-width:250px"><div style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis" title="${escapeHtml(r.last_job)}">${escapeHtml(r.last_job)}</div></td>
-      <td></td>
+function renderGpuGrid(snap: Snapshot) {
+  const bal = snap.usage?.balance;
+  const tiers: GpuTier[] = [
+    ...(snap.gpu_tiers || []),
+    { id: 'CPU', label: 'Standard CPU', vram: '0 GB', arch: 'x86_64', cu_per_hr: 0, best_for: 'Free scripts' },
+  ];
+  const grid = $('gpuGrid');
+  grid.innerHTML = '';
+  for (const t of tiers) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = `gpu-card${selectedGpu === t.id ? ' active' : ''}`;
+    const hrsTxt = t.cu_per_hr <= 0
+      ? 'Free / 0 CU'
+      : (bal !== null && bal !== undefined ? `~${bal / t.cu_per_hr >= 100 ? Math.round(bal / t.cu_per_hr) : (bal / t.cu_per_hr).toFixed(1)}h left` : '--');
+    btn.innerHTML = `
+      <div class="gpu-card-top">
+        <span class="gpu-id">${esc(t.id)}</span>
+        <span class="gpu-vram">${esc(t.vram)}</span>
+      </div>
+      <div class="gpu-name" title="${esc(t.label)}">${esc(t.label)}</div>
+      <div class="gpu-meta">
+        <span class="gpu-hrs">${esc(hrsTxt)}</span>
+        <span class="gpu-rate">${t.cu_per_hr > 0 ? `${t.cu_per_hr} CU/h` : '0 CU/h'}</span>
+      </div>
     `;
-
-    const tdAct = tr.lastElementChild as HTMLElement;
-    tdAct.style.display = 'flex';
-    tdAct.style.gap = '5px';
-    tdAct.onclick = (e) => e.stopPropagation();
-
-    const btnLogs = document.createElement('button');
-    btnLogs.className = 'sm';
-    btnLogs.textContent = 'Logs';
-    btnLogs.onclick = () => openSessionInspector(r.name, r.is_active);
-    tdAct.appendChild(btnLogs);
-
-    if (r.is_active) {
-      const btnGpu = document.createElement('button');
-      btnGpu.className = 'sm';
-      btnGpu.textContent = 'GPU';
-      btnGpu.onclick = () => openSessionInspector(r.name, true, true);
-
-      const btnOpen = document.createElement('button');
-      btnOpen.className = 'sm';
-      btnOpen.textContent = 'Web';
-      btnOpen.onclick = () => openSessionWeb(r.name);
-
-      const btnStop = document.createElement('button');
-      btnStop.className = 'sm danger';
-      btnStop.textContent = 'Stop';
-      btnStop.onclick = () => stopSession(r.name);
-
-      tdAct.append(btnGpu, btnOpen, btnStop);
-    }
-
-    wb.appendChild(tr);
+    btn.onclick = () => {
+      selectedGpu = t.id;
+      renderGpuGrid(snap);
+    };
+    grid.appendChild(btn);
   }
 }
 
-function renderActivityFeed(items: ActivityItem[]) {
-  const feed = $('activityFeed');
-  feed.innerHTML = '';
-  if (!items || items.length === 0) {
-    feed.innerHTML = `<div class="empty">No Colab script executions or file transfers logged yet.</div>`;
+function renderSparkline(history: HistoryPoint[]) {
+  const svg = $('sparkSvg');
+  if (!history || history.length < 2) {
+    svg.innerHTML = `<text x="200" y="38" text-anchor="middle" fill="#8b9bb4" font-size="11">Collecting live samples (${history?.length ?? 0}/2)...</text>`;
     return;
   }
-  for (const it of items) {
-    const row = document.createElement('div');
-    row.className = 'feed-item';
-    row.onclick = () => openSessionInspector(it.session, false);
-    const badgeCls = it.kind === 'exec' ? (it.status === 'err' ? 'chip err' : 'chip ok') : 'chip io';
-    const badgeLabel = it.kind === 'exec' ? (it.status === 'err' ? 'ERR' : 'RUN') : it.kind.toUpperCase();
-    row.innerHTML = `
-      <div style="min-width:0;flex:1">
-        <div class="feed-title">${escapeHtml(it.title)}</div>
-        <div class="feed-sub"><b>${escapeHtml(it.session)}</b> (${escapeHtml(it.gpu)}) &bull; ${escapeHtml(it.detail)}</div>
+  const vals = history.map((h) => h.rate);
+  const maxV = Math.max(2, ...vals) * 1.15;
+  const pts = vals.map((v, i) => {
+    const x = (i / (vals.length - 1)) * 392 + 4;
+    const y = 60 - (v / maxV) * 50;
+    return `${x.toFixed(1)},${y.toFixed(1)}`;
+  });
+  const area = `4,60 ${pts.join(' ')} 396,60`;
+  svg.innerHTML = `
+    <defs>
+      <linearGradient id="sp" x1="0" y1="0" x2="0" y2="1">
+        <stop offset="0%" stop-color="#22d3ee" stop-opacity="0.34"/>
+        <stop offset="100%" stop-color="#22d3ee" stop-opacity="0.0"/>
+      </linearGradient>
+    </defs>
+    <polygon points="${area}" fill="url(#sp)"/>
+    <polyline points="${pts.join(' ')}" fill="none" stroke="#22d3ee" stroke-width="2.2" stroke-linejoin="round"/>
+  `;
+  $('sparkHint').textContent = `${history.length} samples · peak ${Math.max(...vals).toFixed(2)} CU/hr`;
+}
+
+function chipForKind(kind: string, status: string): [string, string] {
+  if (kind === 'exec' || kind === 'execution') {
+    return status === 'err' ? ['chip err', 'ERROR'] : ['chip ok', 'RUN'];
+  }
+  if (kind === 'upload') return ['chip up', 'UPLOAD'];
+  if (kind === 'download') return ['chip dn', 'DOWNLOAD'];
+  if (kind === 'ls') return ['chip muted', 'LIST'];
+  if (kind === 'rm') return ['chip err', 'DELETE'];
+  if (kind === 'edit') return ['chip muted', 'EDIT'];
+  return ['chip muted', kind.toUpperCase()];
+}
+
+function renderActiveVmBanner(rows: WorkSession[]) {
+  const active = rows.filter((r) => r.is_active);
+  const card = $('activeVmCard');
+  if (active.length === 0) {
+    card.style.display = 'none';
+    return;
+  }
+  card.style.display = 'block';
+  const list = $('activeVmList');
+  list.innerHTML = '';
+  for (const r of active) {
+    const div = document.createElement('div');
+    div.className = 'vm-card';
+    div.innerHTML = `
+      <div class="vm-card-left">
+        <div class="vm-title">
+          <span class="chip live">● LIVE</span>
+          <span>${esc(r.name)}</span>
+          <span class="chip">${esc(r.gpu)}</span>
+          <span class="hint">${esc(r.duration_fmt)}${r.est_cu > 0 ? ` · ~${r.est_cu.toFixed(2)} CU` : ''}</span>
+        </div>
+        <div class="hint">${esc(r.last_job)}</div>
       </div>
-      <div style="text-align:right;flex-shrink:0">
-        <div><span class="${badgeCls}">${escapeHtml(badgeLabel)}</span></div>
-        <div style="font-size:10.5px;color:var(--muted);margin-top:3px">${escapeHtml(it.time)}</div>
+      <div style="display:flex;gap:6px;flex-wrap:wrap"></div>
+    `;
+    const acts = div.lastElementChild as HTMLElement;
+    const bGpu = document.createElement('button');
+    bGpu.className = 'sm';
+    bGpu.textContent = 'Live GPU';
+    bGpu.onclick = () => { switchTab('sessions'); selectSession(r.name, true, true); };
+
+    const bLogs = document.createElement('button');
+    bLogs.className = 'sm';
+    bLogs.textContent = 'Logs & Console';
+    bLogs.onclick = () => { switchTab('sessions'); selectSession(r.name, true); };
+
+    const bWeb = document.createElement('button');
+    bWeb.className = 'sm';
+    bWeb.textContent = 'Open Web';
+    bWeb.onclick = () => openSessionWeb(r.name);
+
+    const bStop = document.createElement('button');
+    bStop.className = 'sm danger';
+    bStop.textContent = 'Stop VM';
+    bStop.onclick = () => stopSession(r.name);
+
+    acts.append(bGpu, bLogs, bWeb, bStop);
+    list.appendChild(div);
+  }
+}
+
+function renderOverviewLists(rows: WorkSession[], activity: ActivityItem[]) {
+  const os = $('overviewSessions');
+  os.innerHTML = '';
+  if (rows.length === 0) {
+    os.innerHTML = `<div class="empty">No sessions logged yet. Launch a GPU on the left to start.</div>`;
+  } else {
+    for (const r of rows.slice(0, 4)) {
+      const div = document.createElement('div');
+      div.className = 'feed-item';
+      div.onclick = () => { switchTab('sessions'); selectSession(r.name, r.is_active); };
+      const stChip = r.is_active
+        ? `<span class="chip live">● LIVE</span>`
+        : r.last_status === 'err' ? `<span class="chip err">ERR</span>` : `<span class="chip ok">DONE</span>`;
+      div.innerHTML = `
+        <div style="min-width:0;flex:1">
+          <div class="feed-title">${esc(r.name)} <span class="${r.gpu === 'CPU' ? 'chip muted' : 'chip'}" style="margin-left:5px">${esc(r.gpu)}</span></div>
+          <div class="feed-sub">${esc(r.last_job)}</div>
+        </div>
+        <div style="text-align:right;flex-shrink:0">
+          ${stChip}
+          <div class="hint" style="margin-top:3px;font-variant-numeric:tabular-nums">${esc(r.duration_fmt)}${r.est_cu > 0 ? ` · ~${r.est_cu.toFixed(2)} CU` : ''}</div>
+        </div>
+      `;
+      os.appendChild(div);
+    }
+  }
+
+  const oa = $('overviewActivity');
+  oa.innerHTML = '';
+  if (!activity || activity.length === 0) {
+    oa.innerHTML = `<div class="empty">No runs or file transfers yet.</div>`;
+  } else {
+    for (const it of activity.slice(0, 5)) {
+      const [cls, lbl] = chipForKind(it.kind, it.status);
+      const div = document.createElement('div');
+      div.className = 'feed-item';
+      div.onclick = () => { switchTab('sessions'); selectSession(it.session, false); };
+      div.innerHTML = `
+        <div style="min-width:0;flex:1">
+          <div class="feed-title">${esc(it.title)}</div>
+          <div class="feed-sub"><b>${esc(it.session)}</b> · ${esc(it.detail)}</div>
+        </div>
+        <div style="text-align:right;flex-shrink:0">
+          <span class="${cls}">${esc(lbl)}</span>
+          <div class="hint" style="margin-top:3px">${esc(it.time)}</div>
+        </div>
+      `;
+      oa.appendChild(div);
+    }
+  }
+}
+
+function renderSessionsList(rows: WorkSession[]) {
+  const list = $('sessList');
+  list.innerHTML = '';
+  if (rows.length === 0) {
+    list.innerHTML = `<div class="empty">No Colab sessions found.</div>`;
+    return;
+  }
+  for (const r of rows) {
+    const div = document.createElement('div');
+    div.className = `sess-item${selectedSession === r.name ? ' selected' : ''}`;
+    div.onclick = () => selectSession(r.name, r.is_active);
+    const stChip = r.is_active
+      ? `<span class="chip live">● LIVE</span>`
+      : r.last_status === 'err' ? `<span class="chip err">ERR</span>` : `<span class="chip ok">DONE</span>`;
+    div.innerHTML = `
+      <div class="sess-row-top">
+        <span class="sess-name">${esc(r.name)}</span>
+        <div style="display:flex;gap:5px">
+          <span class="${r.gpu === 'CPU' ? 'chip muted' : 'chip'}">${esc(r.gpu)}</span>
+          ${stChip}
+        </div>
+      </div>
+      <div class="sess-stats">
+        <span>${esc(r.duration_fmt)}</span>
+        <span>&bull;</span>
+        <span>${r.est_cu > 0 ? `~${r.est_cu.toFixed(2)} CU` : '0 CU'}</span>
+        <span>&bull;</span>
+        <span>${r.exec_count} runs · ↑${r.upload_count} ↓${r.download_count}</span>
+      </div>
+      <div class="sess-last" title="${esc(r.last_job)}">${esc(r.last_job)}</div>
+    `;
+    list.appendChild(div);
+  }
+}
+
+function renderFilteredLogs() {
+  const wrap = $('inspLogs');
+  let evs = selectedSessionEvents;
+  if (logFilter === 'work') {
+    evs = evs.filter((e) => e.type !== 'ls');
+  } else if (logFilter === 'execution') {
+    evs = evs.filter((e) => e.type === 'execution');
+  } else if (logFilter === 'transfers') {
+    evs = evs.filter((e) => e.type === 'upload' || e.type === 'download');
+  } else if (logFilter === 'errors') {
+    evs = evs.filter((e) => e.status === 'err');
+  }
+
+  if (evs.length === 0) {
+    wrap.innerHTML = `<div class="empty">No events match this filter.</div>`;
+    return;
+  }
+
+  wrap.innerHTML = '';
+  for (const ev of evs) {
+    const [cls, lbl] = chipForKind(ev.type, ev.status);
+    const card = document.createElement('div');
+    card.className = 'log-ev';
+
+    const showPath = ev.detail && (ev.type === 'upload' || ev.type === 'download' || ev.type === 'ls' || ev.type === 'rm' || !ev.output);
+    card.innerHTML = `
+      <div class="log-ev-head">
+        <div style="display:flex;align-items:center;gap:7px;flex-wrap:wrap;min-width:0">
+          <span class="${cls}">${esc(lbl)}</span>
+          <span class="log-ev-title">${esc(ev.title)}</span>
+        </div>
+        <span class="hint" style="white-space:nowrap">${esc(ev.time)}</span>
+      </div>
+      ${showPath ? `<div class="log-ev-path">${esc(ev.detail)}</div>` : ''}
+      ${ev.output ? `<pre class="log-pre">${esc(ev.output)}</pre>` : ''}
+      ${ev.code ? `<details style="margin-top:7px"><summary style="cursor:pointer;font-size:11px;color:var(--cyan);font-weight:600">Inspect Python script</summary><pre class="log-pre">${esc(ev.code)}</pre></details>` : ''}
+    `;
+    wrap.appendChild(card);
+  }
+}
+
+async function selectSession(name: string, isActive: boolean, autoProbeGpu = false) {
+  selectedSession = name;
+  if (latestSnap) renderSessionsList(getMergedSessions(latestSnap));
+
+  $('inspTitle').textContent = name;
+  $('inspSub').textContent = isActive
+    ? 'Live Colab runtime · logs, live GPU probe & Quick-Run console'
+    : 'Completed session · full stdout/stderr & file transfers';
+
+  const acts = $('inspActions');
+  acts.innerHTML = '';
+  if (isActive) {
+    const bGpu = document.createElement('button');
+    bGpu.className = 'sm';
+    bGpu.textContent = 'Probe Live GPU';
+    bGpu.onclick = () => probeLiveGpu(name);
+
+    const bWeb = document.createElement('button');
+    bWeb.className = 'sm';
+    bWeb.textContent = 'Open Web';
+    bWeb.onclick = () => openSessionWeb(name);
+
+    const bStop = document.createElement('button');
+    bStop.className = 'sm danger';
+    bStop.textContent = 'Stop VM';
+    bStop.onclick = () => stopSession(name);
+
+    acts.append(bGpu, bWeb, bStop);
+  }
+
+  $('inspQuickRun').style.display = isActive ? 'block' : 'none';
+  $('qrOut').style.display = 'none';
+  $('inspGpuBox').style.display = 'none';
+  $('inspLogs').innerHTML = `<div class="empty">Loading session history for ${esc(name)}...</div>`;
+
+  if (isDemo) {
+    selectedSessionEvents = getDemoEvents(name);
+    renderFilteredLogs();
+    if (autoProbeGpu && isActive) {
+      $('inspGpuBox').style.display = 'block';
+      $('inspGpuBox').innerHTML = `
+        <div class="gpu-meter">
+          <div><div class="kpi-label">Live GPU</div><b>NVIDIA RTX PRO 6000 Blackwell</b></div>
+          <div><div class="kpi-label">VRAM Used</div><b>29,840 / 98,304 MiB (30%)</b></div>
+          <div><div class="kpi-label">Util / Temp</div><b>84% · 61°C</b></div>
+          <div><div class="kpi-label">Top Process</div><div style="font-family:var(--mono);font-size:11px;color:var(--muted)">python3 (92% CPU)<br>blender (18% CPU)</div></div>
+        </div>
+      `;
+    }
+    return;
+  }
+
+  try {
+    const res = await app.callServerTool({
+      name: 'colab_get_session_log',
+      arguments: { name, limit: 60 },
+    });
+    const sc = res?.structuredContent as { ok?: boolean; total_events?: number; events?: LogEvent[]; message?: string } | undefined;
+    selectedSessionEvents = sc?.events || [];
+    const workCnt = selectedSessionEvents.filter((e) => e.type !== 'ls').length;
+    $('inspSub').textContent = `${workCnt} work events (${sc?.total_events ?? selectedSessionEvents.length} total incl. directory polls)`;
+    renderFilteredLogs();
+  } catch (e) {
+    $('inspLogs').innerHTML = `<div class="empty">Failed to load logs: ${esc(String(e))}</div>`;
+  }
+
+  if (autoProbeGpu && isActive) probeLiveGpu(name);
+}
+
+async function probeLiveGpu(name: string) {
+  const box = $('inspGpuBox');
+  box.style.display = 'block';
+  box.innerHTML = `<div class="hint" style="padding:8px 0">Probing live NVIDIA GPU on <b>${esc(name)}</b>...</div>`;
+  try {
+    const res = await app.callServerTool({ name: 'colab_probe_gpu', arguments: { name } });
+    const sc = res?.structuredContent as {
+      ok?: boolean; message?: string;
+      gpu?: { name: string; vram_used_mb: number; vram_total_mb: number; util_pct: number; temp_c: number } | null;
+      procs?: string[];
+    } | undefined;
+    if (!sc?.ok) {
+      box.innerHTML = `<div class="hint" style="color:var(--danger);padding:8px 0">GPU probe failed: ${esc(sc?.message || 'unknown error')}</div>`;
+      return;
+    }
+    const g = sc.gpu;
+    const pct = g && g.vram_total_mb > 0 ? Math.round((g.vram_used_mb / g.vram_total_mb) * 100) : 0;
+    box.innerHTML = `
+      <div class="gpu-meter">
+        <div><div class="kpi-label">Live GPU</div><b>${esc(g ? g.name : 'CPU Only')}</b></div>
+        <div><div class="kpi-label">VRAM Used</div><b>${g ? `${g.vram_used_mb.toLocaleString()} / ${g.vram_total_mb.toLocaleString()} MiB (${pct}%)` : '--'}</b></div>
+        <div><div class="kpi-label">Util / Temp</div><b>${g ? `${g.util_pct}% · ${g.temp_c}°C` : '--'}</b></div>
+        <div><div class="kpi-label">Top Processes</div><div style="font-family:var(--mono);font-size:10.5px;color:var(--muted)">${(sc.procs || []).slice(0, 3).map(esc).join('<br>')}</div></div>
       </div>
     `;
-    feed.appendChild(row);
+  } catch (e) {
+    box.innerHTML = `<div class="hint" style="color:var(--danger)">Probe error: ${esc(String(e))}</div>`;
+  }
+}
+
+function renderFullActivityFeed(items: ActivityItem[]) {
+  const wrap = $('fullActivityFeed');
+  const q = feedQuery.trim().toLowerCase();
+  const filtered = (items || []).filter((it) => {
+    if (feedFilter === 'exec' && it.kind !== 'exec') return false;
+    if (feedFilter === 'upload' && it.kind !== 'upload') return false;
+    if (feedFilter === 'download' && it.kind !== 'download') return false;
+    if (feedFilter === 'err' && it.status !== 'err') return false;
+    if (q && !(`${it.title} ${it.detail} ${it.session} ${it.gpu}`).toLowerCase().includes(q)) return false;
+    return true;
+  });
+
+  wrap.innerHTML = '';
+  if (filtered.length === 0) {
+    wrap.innerHTML = `<div class="empty">No matching Colab activity found.</div>`;
+    return;
+  }
+  for (const it of filtered) {
+    const [cls, lbl] = chipForKind(it.kind, it.status);
+    const div = document.createElement('div');
+    div.className = 'feed-item';
+    div.onclick = () => { switchTab('sessions'); selectSession(it.session, false); };
+    div.innerHTML = `
+      <div style="min-width:0;flex:1">
+        <div class="feed-title">${esc(it.title)}</div>
+        <div class="feed-sub"><b>${esc(it.session)}</b> (${esc(it.gpu)}) &bull; <span style="font-family:var(--mono)">${esc(it.detail)}</span></div>
+      </div>
+      <div style="text-align:right;flex-shrink:0">
+        <span class="${cls}">${esc(lbl)}</span>
+        <div class="hint" style="margin-top:3px">${esc(it.time)}</div>
+      </div>
+    `;
+    wrap.appendChild(div);
   }
 }
 
 function renderSnapshot(snap: Snapshot) {
+  latestSnap = snap;
   const dot = $('statusDot');
   const statusText = $('statusText');
   const bal = snap.usage?.balance;
   const rate = snap.usage?.rate_per_hr ?? 0;
   const active = snap.usage?.active_assignments ?? 0;
-  const loggedCount = snap.work_sessions?.length ?? 0;
+  const rows = getMergedSessions(snap);
 
   if (snap.error) {
     dot.className = 'dot err';
@@ -312,156 +567,64 @@ function renderSnapshot(snap: Snapshot) {
     showBanner(snap.error, 'err');
   } else if (rate > 0) {
     dot.className = 'dot burn';
-    statusText.textContent = `Burning ${rate.toFixed(2)} CU/hr · Updated ${snap.updated}`;
+    statusText.textContent = `Burning ${rate.toFixed(2)} CU/hr · ${snap.updated}`;
   } else {
     dot.className = 'dot';
-    statusText.textContent = `Idle (0 CU/hr) · Updated ${snap.updated}`;
+    statusText.textContent = `Idle (0.00 CU/hr) · ${snap.updated}`;
   }
 
-  $('kpiBal').textContent = bal !== null && bal !== undefined ? `${bal.toFixed(2)} CU` : '--';
+  $('kpiBal').textContent = bal !== null && bal !== undefined ? `${bal.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} CU` : '--';
   const rateEl = $('kpiRate');
   rateEl.textContent = `${rate.toFixed(2)} / hr`;
   rateEl.className = `kpi-val ${rate > 0 ? 'c-warn' : 'c-ok'}`;
   $('kpiRateSub').textContent = rate > 0 ? `~${(rate / 60).toFixed(3)} CU / minute` : 'Zero compute units burning';
 
   $('kpiActive').textContent = String(active);
-  $('kpiActiveSub').textContent = loggedCount > 0 ? `${loggedCount} session${loggedCount === 1 ? '' : 's'} in history` : 'Assigned Colab runtimes';
+  $('kpiActiveSub').textContent = `${rows.length} session${rows.length === 1 ? '' : 's'} tracked`;
 
   if (bal !== null && bal !== undefined && rate > 0) {
     const hrs = bal / rate;
-    $('kpiRunway').textContent = `${hrs >= 100 ? hrs.toFixed(0) : hrs.toFixed(1)} hrs`;
+    $('kpiRunway').textContent = `${hrs >= 100 ? Math.round(hrs) : hrs.toFixed(1)} hrs`;
     $('kpiRunwaySub').textContent = `At live ${rate.toFixed(2)} CU/hr burn`;
   } else if (bal !== null && bal !== undefined) {
     $('kpiRunway').textContent = `~${Math.round(bal / 10)}h G4`;
-    $('kpiRunwaySub').textContent = 'Idle · est. 96 GB Blackwell hrs';
+    $('kpiRunwaySub').textContent = `or ~${Math.round(bal / 1.32).toLocaleString()}h on T4 16GB`;
   } else {
     $('kpiRunway').textContent = '--';
   }
 
-  renderWorkTable(snap);
-  renderActivityFeed(snap.recent_activity || []);
+  $('cntSessions').textContent = String(rows.length);
+  $('cntActivity').textContent = String((snap.recent_activity || []).length);
 
-  // GPU Tier runway bars
-  const tl = $('tierList');
-  tl.innerHTML = '';
-  const tiers = snap.gpu_tiers || [];
-  const maxHrs = bal ? Math.max(1, bal / 1.32) : 1;
-  for (const t of tiers) {
-    const hrs = bal !== null && bal !== undefined ? bal / t.cu_per_hr : 0;
-    const pct = bal ? Math.min(100, Math.max(4, Math.log10(hrs + 1) / Math.log10(maxHrs + 1) * 100)) : 0;
-    const row = document.createElement('div');
-    row.className = 'tier-row';
-    row.innerHTML = `
-      <div class="tier-top">
-        <span><b>${escapeHtml(t.label)}</b> <span class="tier-meta">(${escapeHtml(t.vram)} &bull; ~${t.cu_per_hr} CU/hr)</span></span>
-        <b>${bal !== null && bal !== undefined ? `${hrs >= 100 ? Math.round(hrs) : hrs.toFixed(1)} hrs` : '--'}</b>
-      </div>
-      <div class="bar-track"><div class="bar-fill" style="width:${pct.toFixed(1)}%"></div></div>
-    `;
-    tl.appendChild(row);
-  }
-
+  renderActiveVmBanner(rows);
+  renderGpuGrid(snap);
   renderSparkline(snap.history || []);
-
-  // Optional benchmark timings
-  const tc = $('timingsCard');
-  if (snap.timings && snap.timings.length > 0) {
-    tc.style.display = 'block';
-    const tb = $('timingsBody');
-    tb.innerHTML = snap.timings.map((r) => {
-      const br = Object.entries(r.stages || {}).map(([k, v]) => `${escapeHtml(k)}: ${v}s`).join(' · ');
-      return `<tr><td><b>${escapeHtml(r.name)}</b></td><td>${escapeHtml(r.updated)}</td><td><b>${r.total_s ? `${r.total_s.toFixed(1)}s` : '--'}</b></td><td style="color:var(--muted);font-size:11.5px">${br}</td></tr>`;
-    }).join('');
-  } else {
-    tc.style.display = 'none';
-  }
+  renderOverviewLists(rows, snap.recent_activity || []);
+  renderSessionsList(rows);
+  renderFullActivityFeed(snap.recent_activity || []);
 }
 
-async function openSessionInspector(name: string, isActive: boolean, autoProbeGpu = false) {
-  inspectedSession = name;
-  inspectedIsActive = isActive;
-  const insp = $('inspector');
-  insp.classList.add('open');
-  $('inspTitle').textContent = `Session Inspector: ${name}`;
-  $('inspSub').textContent = isActive ? 'Live VM · showing execution history & optional live GPU probe' : 'Completed session · full stdout/stderr & file transfers from Colab CLI history';
-  $('btnInspProbe').style.display = isActive ? 'inline-block' : 'none';
-  $('inspGpuBox').style.display = 'none';
-  $('inspGpuBox').innerHTML = '';
-  $('inspLogs').innerHTML = `<div class="empty">Loading history for ${escapeHtml(name)}...</div>`;
-  insp.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+const QUICK_RUN_PRESETS: Record<string, string> = {
+  smi: 'import subprocess; print(subprocess.check_output(["nvidia-smi"], text=True))',
+  sys: 'import subprocess; print(subprocess.check_output(["df", "-h", "/content"], text=True)); print(subprocess.check_output(["free", "-h"], text=True))',
+  torch: 'import torch; print("PyTorch:", torch.__version__, "CUDA:", torch.cuda.is_available(), "Device:", torch.cuda.get_device_name(0) if torch.cuda.is_available() else "None")',
+  files: 'import os; print("\\n".join(sorted(os.listdir("/content"))[:40]))',
+};
 
+async function runQuickSnippet(code: string) {
+  if (!selectedSession || isDemo) return;
+  const outEl = $('qrOut');
+  outEl.style.display = 'block';
+  outEl.textContent = `Running on ${selectedSession}...`;
   try {
     const res = await app.callServerTool({
-      name: 'colab_get_session_log',
-      arguments: { name, limit: 40 },
+      name: 'colab_exec_snippet',
+      arguments: { name: selectedSession, code },
     });
-    const sc = res?.structuredContent as { ok?: boolean; total_events?: number; events?: LogEvent[]; message?: string } | undefined;
-    if (!sc?.ok || !sc.events?.length) {
-      $('inspLogs').innerHTML = `<div class="empty">${escapeHtml(sc?.message || 'No events logged for this session yet.')}</div>`;
-    } else {
-      $('inspSub').textContent = `${sc.total_events} total events (newest first)`;
-      $('inspLogs').innerHTML = sc.events.map((ev) => {
-        const badgeCls = ev.type === 'execution'
-          ? (ev.status === 'err' ? 'chip err' : 'chip ok')
-          : (ev.type === 'upload' || ev.type === 'download') ? 'chip io' : 'chip cpu';
-        const outBlock = ev.output ? `<pre class="log-pre">${escapeHtml(ev.output)}</pre>` : '';
-        const codeBlock = ev.code
-          ? `<details style="margin-top:6px"><summary style="cursor:pointer;font-size:11px;color:var(--cyan)">Show Python code</summary><pre class="log-pre">${escapeHtml(ev.code)}</pre></details>`
-          : '';
-        return `
-          <div class="log-ev">
-            <div class="log-ev-head">
-              <div><span class="${badgeCls}">${escapeHtml(ev.type.toUpperCase())}</span> <b style="margin-left:6px">${escapeHtml(ev.title)}</b></div>
-              <span style="font-size:11px;color:var(--muted)">${escapeHtml(ev.time)}</span>
-            </div>
-            ${ev.detail && !ev.output ? `<div style="font-size:11.5px;color:var(--muted);margin-top:4px">${escapeHtml(ev.detail)}</div>` : ''}
-            ${outBlock}
-            ${codeBlock}
-          </div>
-        `;
-      }).join('');
-    }
+    const sc = res?.structuredContent as { ok?: boolean; output?: string; message?: string } | undefined;
+    outEl.textContent = sc?.output || sc?.message || '(no output)';
   } catch (e) {
-    $('inspLogs').innerHTML = `<div class="empty">Failed to load logs: ${escapeHtml(String(e))}</div>`;
-  }
-
-  if (autoProbeGpu && isActive) {
-    probeInspectedGpu();
-  }
-}
-
-async function probeInspectedGpu() {
-  if (!inspectedSession || !inspectedIsActive) return;
-  const box = $('inspGpuBox');
-  box.style.display = 'block';
-  box.innerHTML = `<div class="note-box">Probing live NVIDIA GPU &amp; running processes on <b>${escapeHtml(inspectedSession)}</b>...</div>`;
-  try {
-    const res = await app.callServerTool({
-      name: 'colab_probe_gpu',
-      arguments: { name: inspectedSession },
-    });
-    const sc = res?.structuredContent as {
-      ok?: boolean;
-      message?: string;
-      gpu?: { name: string; vram_used_mb: number; vram_total_mb: number; util_pct: number; temp_c: number } | null;
-      procs?: string[];
-    } | undefined;
-    if (!sc?.ok) {
-      box.innerHTML = `<div class="note-box" style="color:var(--danger)">GPU probe failed: ${escapeHtml(sc?.message || 'unknown error')}</div>`;
-      return;
-    }
-    const g = sc.gpu;
-    const vramPct = g && g.vram_total_mb > 0 ? Math.round((g.vram_used_mb / g.vram_total_mb) * 100) : 0;
-    box.innerHTML = `
-      <div class="gpu-meter">
-        <div><div class="kpi-label">Live GPU</div><b>${escapeHtml(g ? g.name : 'CPU Only')}</b></div>
-        <div><div class="kpi-label">VRAM</div><b>${g ? `${g.vram_used_mb} / ${g.vram_total_mb} MiB (${vramPct}%)` : '--'}</b></div>
-        <div><div class="kpi-label">GPU Util / Temp</div><b>${g ? `${g.util_pct}% · ${g.temp_c}°C` : '--'}</b></div>
-        <div><div class="kpi-label">Top Processes</div><div style="font-size:10.5px;color:var(--muted);font-family:monospace">${(sc.procs || []).slice(0, 3).map(escapeHtml).join('<br>')}</div></div>
-      </div>
-    `;
-  } catch (e) {
-    box.innerHTML = `<div class="note-box" style="color:var(--danger)">Probe error: ${escapeHtml(String(e))}</div>`;
+    outEl.textContent = `Error: ${String(e)}`;
   }
 }
 
@@ -473,7 +636,7 @@ function setBusy(v: boolean) {
 }
 
 async function refreshNow() {
-  if (busy) return;
+  if (busy || isDemo) return;
   try {
     const res = await app.callServerTool({ name: 'colab_get_status', arguments: {} });
     if (res?.structuredContent) {
@@ -485,14 +648,16 @@ async function refreshNow() {
 }
 
 async function launchVm() {
+  if (isDemo) { showBanner('Demo mode — install the plugin in Antigravity to launch real VMs.', 'ok'); return; }
   const name = ($('sessName') as HTMLInputElement).value.trim() || 'gpu-worker';
   const highMem = ($('highMemChk') as HTMLInputElement).checked;
+  const fallback = ($('fallbackChk') as HTMLInputElement).checked;
   setBusy(true);
-  showBanner(`Provisioning '${name}' on ${selectedGpu}... (can take 5–45s)`, 'ok');
+  showBanner(`Provisioning '${name}' on ${selectedGpu}${fallback ? ' (auto-fallback enabled)' : ''}...`, 'ok');
   try {
     const res = await app.callServerTool({
       name: 'colab_start_session',
-      arguments: { name, gpu: selectedGpu, high_mem: highMem },
+      arguments: { name, gpu: selectedGpu, high_mem: highMem, fallback },
     });
     const sc = res?.structuredContent as { ok?: boolean; message?: string; snapshot?: Snapshot } | undefined;
     if (sc?.snapshot) renderSnapshot(sc.snapshot);
@@ -505,6 +670,7 @@ async function launchVm() {
 }
 
 async function stopSession(name: string) {
+  if (isDemo) return;
   setBusy(true);
   showBanner(`Stopping '${name}'...`, 'ok');
   try {
@@ -520,6 +686,7 @@ async function stopSession(name: string) {
 }
 
 async function stopAll() {
+  if (isDemo) return;
   setBusy(true);
   showBanner('Stopping ALL active Colab sessions...', 'ok');
   try {
@@ -535,14 +702,12 @@ async function stopAll() {
 }
 
 async function openSessionWeb(name: string) {
+  if (isDemo) return;
   try {
     const res = await app.callServerTool({ name: 'colab_session_url', arguments: { name } });
     const sc = res?.structuredContent as { ok?: boolean; url?: string; message?: string } | undefined;
-    if (sc?.url) {
-      await app.openLink({ url: sc.url });
-    } else {
-      showBanner(sc?.message || 'Could not retrieve Colab URL', 'err');
-    }
+    if (sc?.url) await app.openLink({ url: sc.url });
+    else showBanner(sc?.message || 'Could not retrieve Colab URL', 'err');
   } catch (e) {
     showBanner(`Open URL failed: ${String(e)}`, 'err');
   }
@@ -558,26 +723,135 @@ function setupPolling() {
   restart();
 }
 
+function getDemoSnapshot(): Snapshot {
+  return {
+    cli_installed: true,
+    authenticated: true,
+    updated: '5:40:12 PM',
+    usage: { balance: 2846.50, rate_per_hr: 11.32, active_assignments: 2, raw: '' },
+    sessions: [
+      { name: 'blackwell-3d', gpu: 'G4', details: 'RTX PRO 6000 96GB' },
+      { name: 'blender-optix', gpu: 'T4', details: 'Tesla T4 16GB' },
+    ],
+    work_sessions: [
+      {
+        name: 'blackwell-3d', gpu: 'G4', shape: 'STANDARD', endpoint: 'gpu-g4-s-01',
+        is_active: true, started: 'Dec 7, 5:28 PM', ended: 'Running now',
+        duration_s: 740, duration_fmt: '12m 20s', est_cu: 2.06,
+        exec_count: 5, error_count: 0, upload_count: 2, download_count: 1, event_count: 11,
+        last_job: 'TRELLIS-image-large 3D mesh generation (96GB VRAM)', last_status: 'running',
+      },
+      {
+        name: 'blender-optix', gpu: 'T4', shape: 'STANDARD', endpoint: 'gpu-t4-s-02',
+        is_active: true, started: 'Dec 7, 5:14 PM', ended: 'Running now',
+        duration_s: 1580, duration_fmt: '26m 20s', est_cu: 0.58,
+        exec_count: 9, error_count: 0, upload_count: 4, download_count: 3, event_count: 19,
+        last_job: 'Pipeline (7 steps: 1_BUILD → 6_SHEETS)', last_status: 'running',
+      },
+      {
+        name: 'triposr-bench', gpu: 'T4', shape: 'STANDARD', endpoint: 'gpu-t4-s-03',
+        is_active: false, started: 'Dec 7, 5:08 PM', ended: 'Dec 7, 5:14 PM',
+        duration_s: 359, duration_fmt: '5m 59s', est_cu: 0.13,
+        exec_count: 4, error_count: 0, upload_count: 1, download_count: 3, event_count: 10,
+        last_job: 'Downloaded mesh_raw_output.obj (2.7 MB)', last_status: 'ok',
+      },
+    ],
+    recent_activity: [
+      { ts: 1, time: 'Dec 7, 5:39 PM', session: 'blackwell-3d', gpu: 'G4', kind: 'exec', status: 'ok', title: 'TRELLIS-image-large 3D PBR mesh generation', detail: 'Generated 48,120 tris GLB in 18.4s (VRAM peak 29.2 GB)', event_index: 9 },
+      { ts: 2, time: 'Dec 7, 5:37 PM', session: 'blender-optix', gpu: 'T4', kind: 'exec', status: 'ok', title: 'Pipeline (5 steps: 1_BUILD → 5_OPTIX_RENDERS)', detail: 'Baked 5x 2K HDRP maps in 171.1s + 20 OptiX renders', event_index: 15 },
+      { ts: 3, time: 'Dec 7, 5:35 PM', session: 'blender-optix', gpu: 'T4', kind: 'download', status: 'ok', title: 'Downloaded asset_render_pack.zip (40.5 MB)', detail: '/content/asset_render_pack.zip → ./out/asset_render_pack.zip', event_index: 14 },
+      { ts: 4, time: 'Dec 7, 5:14 PM', session: 'triposr-bench', gpu: 'T4', kind: 'exec', status: 'ok', title: 'MIT stabilityai/TripoSR inference benchmark', detail: 'Exported 52,510 tris OBJ in 5.72s on Tesla T4', event_index: 7 },
+      { ts: 5, time: 'Dec 7, 5:12 PM', session: 'triposr-bench', gpu: 'T4', kind: 'upload', status: 'ok', title: 'Uploaded concept_ref_3q.png (412 KB)', detail: './refs/concept_ref_3q.png → /content/concept_ref_3q.png', event_index: 2 },
+    ],
+    gpu_tiers: [
+      { id: 'T4', label: 'NVIDIA T4', vram: '16 GB', arch: 'Turing', cu_per_hr: 1.32, best_for: 'Fast boot, Cycles renders' },
+      { id: 'L4', label: 'NVIDIA L4', vram: '24 GB', arch: 'Ada', cu_per_hr: 4.82, best_for: 'Fast OptiX bakes, Flux' },
+      { id: 'G4', label: 'RTX PRO 6000 Blackwell', vram: '96 GB', arch: 'Blackwell', cu_per_hr: 10.0, best_for: '96GB VRAM 3D/LLMs' },
+      { id: 'A100', label: 'NVIDIA A100', vram: '80 GB', arch: 'Ampere', cu_per_hr: 15.0, best_for: 'Heavy training' },
+      { id: 'H100', label: 'NVIDIA H100', vram: '80 GB', arch: 'Hopper', cu_per_hr: 22.0, best_for: 'Max throughput' },
+    ],
+    history: [
+      { t: '5:10', ts: 1, balance: 2847.7, rate: 1.32, active: 1 },
+      { t: '5:15', ts: 2, balance: 2847.5, rate: 2.64, active: 2 },
+      { t: '5:20', ts: 3, balance: 2847.2, rate: 1.32, active: 1 },
+      { t: '5:28', ts: 4, balance: 2847.0, rate: 11.32, active: 2 },
+      { t: '5:35', ts: 5, balance: 2846.7, rate: 11.32, active: 2 },
+      { t: '5:40', ts: 6, balance: 2846.5, rate: 11.32, active: 2 },
+    ],
+    error: null,
+  };
+}
+
+function getDemoEvents(name: string): LogEvent[] {
+  return [
+    { index: 3, time: 'Dec 7, 5:39 PM', type: 'execution', status: 'ok', title: `Run GPU workload on ${name}`, detail: 'Completed in 18.4s', code: 'import torch\nprint(torch.cuda.get_device_name(0))', output: '[GPU] NVIDIA RTX PRO 6000 Blackwell (96 GB VRAM)\n[DONE] Generated 48,120 tris PBR mesh in 18.4s' },
+    { index: 2, time: 'Dec 7, 5:36 PM', type: 'download', status: 'ok', title: 'Downloaded asset_render_pack.zip (40.5 MB)', detail: '/content/asset_render_pack.zip → ./out/asset_render_pack.zip', code: '', output: '' },
+    { index: 1, time: 'Dec 7, 5:30 PM', type: 'upload', status: 'ok', title: 'Uploaded input_bundle.zip (843 KB)', detail: './staging/input_bundle.zip → /content/input_bundle.zip', code: '', output: '' },
+  ];
+}
+
+// Event bindings
+document.querySelectorAll('.tab').forEach((el) => {
+  (el as HTMLButtonElement).onclick = () => switchTab((el as HTMLElement).dataset.tab || 'overview');
+});
+$('btnAllSessions').onclick = () => switchTab('sessions');
+$('btnAllActivity').onclick = () => switchTab('activity');
+$('btnRefresh').onclick = () => refreshNow();
+$('btnStopAll').onclick = () => stopAll();
+$('btnLaunch').onclick = () => launchVm();
+$('bannerClose').onclick = () => hideBanner();
+
+document.querySelectorAll('#logFilters .fpill').forEach((el) => {
+  (el as HTMLButtonElement).onclick = () => {
+    logFilter = (el as HTMLElement).dataset.filter || 'work';
+    document.querySelectorAll('#logFilters .fpill').forEach((b) => b.classList.toggle('active', b === el));
+    renderFilteredLogs();
+  };
+});
+
+document.querySelectorAll('#feedFilters .fpill').forEach((el) => {
+  (el as HTMLButtonElement).onclick = () => {
+    feedFilter = (el as HTMLElement).dataset.ff || 'all';
+    document.querySelectorAll('#feedFilters .fpill').forEach((b) => b.classList.toggle('active', b === el));
+    if (latestSnap) renderFullActivityFeed(latestSnap.recent_activity || []);
+  };
+});
+
+$('feedSearch').addEventListener('input', (e) => {
+  feedQuery = (e.target as HTMLInputElement).value;
+  if (latestSnap) renderFullActivityFeed(latestSnap.recent_activity || []);
+});
+
+$('btnQrRun').onclick = () => {
+  const v = ($('qrInput') as HTMLInputElement).value.trim();
+  if (v) runQuickSnippet(v);
+};
+document.querySelectorAll('.qr-btn').forEach((el) => {
+  (el as HTMLButtonElement).onclick = () => {
+    const key = (el as HTMLElement).dataset.preset || '';
+    if (QUICK_RUN_PRESETS[key]) runQuickSnippet(QUICK_RUN_PRESETS[key]);
+  };
+});
+
 app.ontoolresult = (result) => {
   if (result?.structuredContent) {
     renderSnapshot(result.structuredContent as unknown as Snapshot);
   }
 };
-
 app.onhostcontextchanged = (ctx) => {
   if (ctx?.theme) applyDocumentTheme(ctx.theme);
   if (ctx?.styles?.variables) applyHostStyleVariables(ctx.styles.variables);
 };
 
-$('btnRefresh').onclick = () => refreshNow();
-$('btnStopAll').onclick = () => stopAll();
-$('btnLaunch').onclick = () => launchVm();
-$('bannerClose').onclick = () => hideBanner();
-$('btnInspClose').onclick = () => $('inspector').classList.remove('open');
-$('btnInspProbe').onclick = () => probeInspectedGpu();
-renderGpuPills();
-
 (async () => {
+  if (isDemo) {
+    selectedGpu = 'G4';
+    renderSnapshot(getDemoSnapshot());
+    const tabParam = new URLSearchParams(window.location.search).get('tab');
+    if (tabParam) switchTab(tabParam);
+    if (tabParam === 'sessions') selectSession('blackwell-3d', true, true);
+    return;
+  }
   await app.connect();
   const ctx = app.getHostContext();
   if (ctx?.theme) applyDocumentTheme(ctx.theme);

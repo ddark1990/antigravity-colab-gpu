@@ -178,8 +178,60 @@ def _fmt_duration(sec: float | None) -> str:
     return f"{h}h {m:02d}m"
 
 
-def _summarize_code_title(code: str) -> str:
-    for line in code.splitlines():
+def _fmt_bytes(n: int | None) -> str:
+    if n is None or n < 0:
+        return ""
+    for unit in ("B", "KB", "MB", "GB"):
+        if n < 1024 or unit == "GB":
+            return f"{n:.1f} {unit}" if unit != "B" else f"{n} B"
+        n /= 1024.0
+    return ""
+
+
+def _describe_file_op(ev: dict[str, Any]) -> tuple[str, str, str]:
+    """Return (kind, title, detail) cleanly for every google-colab-cli file_operation."""
+    op = str(ev.get("op") or "file").lower()
+    remote = str(ev.get("remote") or "")
+    local = str(ev.get("local") or "")
+    path = str(ev.get("path") or "")
+    target = remote or path or local
+    # Extract clean basename supporting both POSIX and Windows paths
+    fname = re.split(r"[/\\]", target.rstrip("/\\"))[-1] if target else ""
+    local_name = re.split(r"[/\\]", local.rstrip("/\\"))[-1] if local else ""
+
+    size_tag = ""
+    if local:
+        try:
+            lp = Path(local)
+            if lp.is_file():
+                size_tag = f" ({_fmt_bytes(lp.stat().st_size)})"
+        except Exception:
+            pass
+
+    if op == "upload":
+        label = fname or local_name or target or "(unknown path)"
+        detail = f"{local or local_name} → {remote}" if (local and remote) else (remote or local)
+        return "upload", f"Uploaded {label}{size_tag}", detail
+    if op == "download":
+        label = fname or local_name or target or "(unknown path)"
+        detail = f"{remote} → {local or local_name}" if (remote and local) else (remote or local)
+        return "download", f"Downloaded {label}{size_tag}", detail
+    if op == "ls":
+        loc = path or remote or "/content"
+        return "ls", f"Listed {loc}", loc
+    if op in ("rm", "remove", "delete"):
+        loc = path or remote or target or "(unknown path)"
+        return "rm", f"Removed {fname or loc}", loc
+    if op == "edit":
+        loc = path or remote or target or "(unknown path)"
+        return "edit", f"Edited {fname or loc}", loc
+    loc = target or "(no path)"
+    return op, f"{op.upper()}: {fname or loc}", loc
+
+
+def _summarize_code_title(code: str, full_out: str = "") -> str:
+    # 1. Explicit docstring or top comment
+    for line in code.splitlines()[:8]:
         s = line.strip()
         if not s:
             continue
@@ -187,17 +239,30 @@ def _summarize_code_title(code: str) -> str:
             cleaned = s.strip("\"' ").strip()
             if cleaned:
                 return cleaned[:92]
-            continue
-        if s.startswith("#"):
+        elif s.startswith("#"):
             cleaned = s.lstrip("# ").strip()
-            if cleaned:
+            if cleaned and not cleaned.startswith("!"):
                 return cleaned[:92]
-            continue
-        if s.startswith(("import ", "from ")):
+    # 2. Meaningful step/banner line from stdout (e.g. ">>> [1_BUILD]", "=== GPU & SYSTEM ===", "[AI3D]")
+    if full_out:
+        steps = re.findall(r">>>\s*\[([^\]]+)\]", full_out)
+        if steps:
+            if len(steps) == 1:
+                return f"Run step: {steps[0]}"[:92]
+            return f"Pipeline ({len(steps)} steps: {steps[0]} → {steps[-1]})"[:92]
+        for line in full_out.splitlines()[:12]:
+            s = line.strip()
+            if s.startswith("===") and s.endswith("==="):
+                return s.strip("= ").strip()[:92]
+            if s.startswith("Zipped "):
+                return s[:92]
+    # 3. First meaningful non-import code line
+    for line in code.splitlines():
+        s = line.strip()
+        if not s or s.startswith(("import ", "from ", "#")):
             continue
         return s[:92]
-    first = next((l.strip() for l in code.splitlines() if l.strip()), "Python execution")
-    return first[:92]
+    return "Python execution"
 
 
 def _extract_exec_summary(ev: dict[str, Any]) -> tuple[str, str, str]:
@@ -297,8 +362,8 @@ def _scan_cli_history(active_names: set[str]) -> tuple[list[dict[str, Any]], lis
             elif etype == "execution":
                 exec_count += 1
                 code = str(ev.get("code") or "")
-                title = _summarize_code_title(code)
-                st, headline, _ = _extract_exec_summary(ev)
+                st, headline, full_out = _extract_exec_summary(ev)
+                title = _summarize_code_title(code, full_out)
                 if st == "err":
                     error_count += 1
                 last_job = title
@@ -315,26 +380,24 @@ def _scan_cli_history(active_names: set[str]) -> tuple[list[dict[str, Any]], lis
                     "event_index": idx,
                 })
             elif etype == "file_operation":
-                op = str(ev.get("op") or "file").lower()
-                if op == "upload":
+                kind, title, detail = _describe_file_op(ev)
+                if kind == "upload":
                     upload_count += 1
-                elif op == "download":
+                elif kind == "download":
                     download_count += 1
-                remote = str(ev.get("remote") or "")
-                local_name = Path(str(ev.get("local") or "")).name
-                fname = Path(remote).name or local_name or "file"
-                last_job = f"{op}: {fname}"
-                recent_events.append({
-                    "ts": dt.timestamp() if dt else 0.0,
-                    "time": _fmt_local_time(dt),
-                    "session": sess_name,
-                    "gpu": gpu,
-                    "kind": op,
-                    "status": "ok",
-                    "title": f"{'Uploaded' if op == 'upload' else 'Downloaded'} {fname}",
-                    "detail": remote or local_name,
-                    "event_index": idx,
-                })
+                if kind != "ls":
+                    last_job = title
+                    recent_events.append({
+                        "ts": dt.timestamp() if dt else 0.0,
+                        "time": _fmt_local_time(dt),
+                        "session": sess_name,
+                        "gpu": gpu,
+                        "kind": kind,
+                        "status": "ok",
+                        "title": title,
+                        "detail": detail,
+                        "event_index": idx,
+                    })
 
         is_active = sess_name in active_names
         end_ref = datetime.now().astimezone() if is_active else (ended_dt or last_dt)
@@ -403,18 +466,15 @@ def _read_session_log_events(name: str, limit: int = 50) -> dict[str, Any]:
         elif etype == "session_terminated":
             item["title"] = f"Session terminated ({ev.get('reason', 'stopped')})"
         elif etype == "file_operation":
-            op = str(ev.get("op") or "file").lower()
-            remote = str(ev.get("remote") or "")
-            local = str(ev.get("local") or "")
-            fname = Path(remote).name or Path(local).name or "file"
-            item["type"] = op
-            item["title"] = f"{'Upload' if op == 'upload' else 'Download'}: {fname}"
-            item["detail"] = f"{remote}  ←→  {Path(local).name}" if local else remote
+            kind, title, detail = _describe_file_op(ev)
+            item["type"] = kind
+            item["title"] = title
+            item["detail"] = detail
         elif etype == "execution":
             code = str(ev.get("code") or "")
             st, headline, full_out = _extract_exec_summary(ev)
             item["status"] = st
-            item["title"] = _summarize_code_title(code)
+            item["title"] = _summarize_code_title(code, full_out)
             item["detail"] = headline
             item["code"] = code[:2000] + ("\n... [truncated]" if len(code) > 2000 else "")
             item["output"] = full_out[-6000:] if len(full_out) > 6000 else full_out
@@ -647,9 +707,55 @@ def colab_probe_gpu(name: str) -> CallToolResult:
         )
 
 
+@mcp.tool(name="colab_exec_snippet", meta=APP_ONLY_META)
+def colab_exec_snippet(name: str, code: str) -> CallToolResult:
+    """App-only helper: execute a quick Python diagnostic snippet on an active Colab VM."""
+    clean = name.strip()
+    if not SESSION_NAME_RE.match(clean):
+        return CallToolResult(
+            content=[TextContent(type="text", text="Invalid session name")],
+            structuredContent={"ok": False, "message": "Invalid session name"},
+        )
+    snippet = code.strip()
+    if not snippet:
+        return CallToolResult(
+            content=[TextContent(type="text", text="Empty command")],
+            structuredContent={"ok": False, "message": "Provide a Python snippet to run."},
+        )
+    exe = _find_colab_exe()
+    if not exe:
+        return CallToolResult(
+            content=[TextContent(type="text", text="colab CLI missing")],
+            structuredContent={"ok": False, "message": "google-colab-cli not installed"},
+        )
+    try:
+        r = subprocess.run(
+            [exe, "exec", "-s", clean, "--timeout", "45"],
+            input=snippet,
+            capture_output=True,
+            text=True,
+            timeout=50,
+        )
+        out = _strip_ansi("\n".join(p for p in (r.stdout.strip(), r.stderr.strip()) if p))
+        return CallToolResult(
+            content=[TextContent(type="text", text=out or ("Done" if r.returncode == 0 else "Failed"))],
+            structuredContent={"ok": r.returncode == 0, "output": out[:8000], "session": clean},
+        )
+    except subprocess.TimeoutExpired:
+        return CallToolResult(
+            content=[TextContent(type="text", text="Timed out after 45s")],
+            structuredContent={"ok": False, "output": "Command timed out after 45s.", "session": clean},
+        )
+    except Exception as exc:
+        return CallToolResult(
+            content=[TextContent(type="text", text=str(exc))],
+            structuredContent={"ok": False, "output": str(exc), "session": clean},
+        )
+
+
 @mcp.tool(name="colab_start_session", meta=APP_ONLY_META)
-def colab_start_session(name: str = "gpu-worker", gpu: str = "T4", high_mem: bool = False) -> CallToolResult:
-    """App-only action: provision a new Colab GPU or CPU runtime."""
+def colab_start_session(name: str = "gpu-worker", gpu: str = "T4", high_mem: bool = False, fallback: bool = False) -> CallToolResult:
+    """App-only action: provision a new Colab GPU or CPU runtime (with optional auto-fallback across tiers)."""
     clean_name = name.strip()
     if not SESSION_NAME_RE.match(clean_name):
         return CallToolResult(
@@ -663,19 +769,44 @@ def colab_start_session(name: str = "gpu-worker", gpu: str = "T4", high_mem: boo
             structuredContent={"ok": False, "message": f"Unsupported GPU '{gpu}'. Choose one of {sorted(ALLOWED_GPUS)}."},
         )
 
-    args = ["new", "-s", clean_name]
-    if gpu_u != "CPU":
-        args += ["--gpu", gpu_u]
-    if high_mem and gpu_u not in ("L4",):
-        args.append("--high-mem")
+    cascade = [gpu_u]
+    if fallback and gpu_u != "CPU":
+        order = ["H100", "G4", "A100", "L4", "T4"]
+        if gpu_u in order:
+            cascade = order[order.index(gpu_u):]
 
-    rc, out = _run_colab(*args, timeout=55)
+    tried: list[str] = []
+    last_out = ""
+    chosen = gpu_u
+    ok = False
+    for tier in cascade:
+        tried.append(tier)
+        args = ["new", "-s", clean_name]
+        if tier != "CPU":
+            args += ["--gpu", tier]
+        if high_mem and tier not in ("L4",):
+            args.append("--high-mem")
+        rc, out = _run_colab(*args, timeout=45)
+        last_out = out
+        if rc == 0:
+            ok = True
+            chosen = tier
+            break
+
     snap = _collect_snapshot()
+    if ok:
+        msg = (
+            f"Provisioned '{clean_name}' on {chosen}"
+            + (f" (auto-fallback from {gpu_u})" if chosen != gpu_u else "")
+        )
+    else:
+        msg = f"Failed after trying {' → '.join(tried)}: {last_out or 'capacity unavailable'}"
     return CallToolResult(
-        content=[TextContent(type="text", text=out or ("Started" if rc == 0 else "Failed"))],
+        content=[TextContent(type="text", text=msg)],
         structuredContent={
-            "ok": rc == 0,
-            "message": f"Provisioned '{clean_name}' ({gpu_u})" if rc == 0 else (out or "Provision failed"),
+            "ok": ok,
+            "gpu": chosen if ok else None,
+            "message": msg,
             "snapshot": snap,
         },
     )
