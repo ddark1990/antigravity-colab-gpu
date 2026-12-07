@@ -32,6 +32,19 @@ A native, open-source **Google Antigravity MCP App plugin** for monitoring and c
 
 ---
 
+## Best Use Cases for Colab GPU Offload
+
+| Workload | Recommended Tier | Why |
+|---|---|---|
+| **Parallel headless Blender bakes & Cycles renders** | `T4` (16 GB) / `L4` (24 GB) | Batch 2–6 assets in parallel (~2.6s T4 boot) with 0% local GPU / game-engine slowdown |
+| **Open-weights image, texture & audio generation** | `L4` (24 GB) / `T4` (16 GB) | Run Flux, SDXL, Whisper, Kokoro/Bark, or `rembg` without fighting for local VRAM |
+| **Open-weights 3D mesh generation** (`TRELLIS`, `Hunyuan3D-2`, `TripoSR`) | `G4` (96 GB) / `L4` / `A100` | Great for organic props, terrain pieces, and rapid blockouts |
+| **Local LLMs, fine-tuning & batch evals** (vLLM, LoRA, embeddings) | `G4` (96 GB) / `A100` / `H100` | Fits 70B+ models and heavy training jobs beyond consumer GPUs |
+| **JAX / Flax / PyTorch XLA** | `V5E1` / `V6E1` TPUs | Dedicated TPU runtimes toggleable right inside Settings |
+| **Keep Local** | Your PC | Interactive 3D/game viewports, live PlayMode QA, tiny `< 5s` scripts |
+
+---
+
 ## Quick Install (2 Commands — No Restart Required)
 
 ### 1. One-time Colab CLI setup

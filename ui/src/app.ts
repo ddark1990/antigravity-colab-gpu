@@ -4,12 +4,34 @@ import {
   applyHostStyleVariables,
 } from '@modelcontextprotocol/ext-apps';
 
+interface UiSettings {
+  auto_refresh_sec: number;
+  show_auto_refresh_in_header: boolean;
+  default_gpu: string;
+  default_fallback: boolean;
+  default_high_mem: boolean;
+  show_tpus: boolean;
+  hide_ls_by_default: boolean;
+  animations: boolean;
+}
+
+interface CliSettings {
+  enable_update_check: boolean;
+  use_public_api: boolean;
+  latest_version: string;
+  public_api_supported: boolean;
+  tunnel_api_supported: boolean;
+  cli_version: string;
+  config_path: string;
+}
+
 interface GpuTier {
   id: string;
   label: string;
   vram: string;
   arch: string;
   cu_per_hr: number;
+  kind?: string;
   best_for: string;
 }
 
@@ -88,14 +110,27 @@ interface Snapshot {
   recent_activity: ActivityItem[];
   gpu_tiers: GpuTier[];
   history: HistoryPoint[];
+  ui_settings?: UiSettings;
+  cli_settings?: CliSettings;
   error: string | null;
 }
 
 const app = new App({ name: 'Colab GPU', version: '1.0.0' }, {});
 let selectedGpu = 'T4';
+let appliedDefaults = false;
 let busy = false;
 let pollTimer: number | null = null;
 let latestSnap: Snapshot | null = null;
+let uiSettings: UiSettings = {
+  auto_refresh_sec: 15,
+  show_auto_refresh_in_header: false,
+  default_gpu: 'T4',
+  default_fallback: true,
+  default_high_mem: false,
+  show_tpus: false,
+  hide_ls_by_default: true,
+  animations: true,
+};
 let activeTab = 'overview';
 let selectedSession: string | null = null;
 let selectedSessionEvents: LogEvent[] = [];
@@ -167,9 +202,10 @@ function getMergedSessions(snap: Snapshot): WorkSession[] {
 
 function renderGpuGrid(snap: Snapshot) {
   const bal = snap.usage?.balance;
+  const baseTiers = (snap.gpu_tiers || []).filter((t) => uiSettings.show_tpus || t.kind !== 'tpu');
   const tiers: GpuTier[] = [
-    ...(snap.gpu_tiers || []),
-    { id: 'CPU', label: 'Standard CPU', vram: '0 GB', arch: 'x86_64', cu_per_hr: 0, best_for: 'Free scripts' },
+    ...baseTiers,
+    { id: 'CPU', label: 'Standard CPU', vram: '0 GB', arch: 'x86_64', cu_per_hr: 0, kind: 'cpu', best_for: 'Free scripts' },
   ];
   const grid = $('gpuGrid');
   grid.innerHTML = '';
@@ -216,12 +252,12 @@ function renderSparkline(history: HistoryPoint[]) {
   svg.innerHTML = `
     <defs>
       <linearGradient id="sp" x1="0" y1="0" x2="0" y2="1">
-        <stop offset="0%" stop-color="#22d3ee" stop-opacity="0.34"/>
-        <stop offset="100%" stop-color="#22d3ee" stop-opacity="0.0"/>
+        <stop offset="0%" stop-color="#3b82f6" stop-opacity="0.22"/>
+        <stop offset="100%" stop-color="#3b82f6" stop-opacity="0.0"/>
       </linearGradient>
     </defs>
     <polygon points="${area}" fill="url(#sp)"/>
-    <polyline points="${pts.join(' ')}" fill="none" stroke="#22d3ee" stroke-width="2.2" stroke-linejoin="round"/>
+    <polyline points="${pts.join(' ')}" fill="none" stroke="#3b82f6" stroke-width="1.8" stroke-linejoin="round"/>
   `;
   $('sparkHint').textContent = `${history.length} samples · peak ${Math.max(...vals).toFixed(2)} CU/hr`;
 }
@@ -411,7 +447,7 @@ function renderFilteredLogs() {
       </div>
       ${showPath ? `<div class="log-ev-path">${esc(ev.detail)}</div>` : ''}
       ${ev.output ? `<pre class="log-pre">${esc(ev.output)}</pre>` : ''}
-      ${ev.code ? `<details style="margin-top:7px"><summary style="cursor:pointer;font-size:11px;color:var(--cyan);font-weight:600">Inspect Python script</summary><pre class="log-pre">${esc(ev.code)}</pre></details>` : ''}
+      ${ev.code ? `<details style="margin-top:7px"><summary style="cursor:pointer;font-size:11px;color:var(--accent);font-weight:500">Inspect Python script</summary><pre class="log-pre">${esc(ev.code)}</pre></details>` : ''}
     `;
     wrap.appendChild(card);
   }
@@ -445,6 +481,12 @@ async function selectSession(name: string, isActive: boolean, autoProbeGpu = fal
     bStop.onclick = () => stopSession(name);
 
     acts.append(bGpu, bWeb, bStop);
+  } else {
+    const bDel = document.createElement('button');
+    bDel.className = 'sm danger';
+    bDel.textContent = 'Clear Log';
+    bDel.onclick = () => clearHistory(name);
+    acts.appendChild(bDel);
   }
 
   $('inspQuickRun').style.display = isActive ? 'block' : 'none';
@@ -552,8 +594,142 @@ function renderFullActivityFeed(items: ActivityItem[]) {
   }
 }
 
+function applyUiSettings(s: UiSettings, cli?: CliSettings) {
+  uiSettings = { ...uiSettings, ...s };
+  document.body.classList.toggle('no-anim', !uiSettings.animations);
+
+  // Header auto-refresh visibility & interval
+  const wrap = $('headerAutoWrap');
+  wrap.style.display = uiSettings.show_auto_refresh_in_header ? 'inline-flex' : 'none';
+  const sec = uiSettings.auto_refresh_sec;
+  ($('autoChk') as HTMLInputElement).checked = sec > 0;
+  $('headerAutoLbl').textContent = sec > 0 ? `Auto ${sec}s` : 'Auto Off';
+
+  if (!appliedDefaults) {
+    appliedDefaults = true;
+    selectedGpu = uiSettings.default_gpu || 'T4';
+    ($('fallbackChk') as HTMLInputElement).checked = !!uiSettings.default_fallback;
+    ($('highMemChk') as HTMLInputElement).checked = !!uiSettings.default_high_mem;
+    logFilter = uiSettings.hide_ls_by_default ? 'work' : 'all';
+    document.querySelectorAll('#logFilters .fpill').forEach((b) => {
+      b.classList.toggle('active', (b as HTMLElement).dataset.filter === logFilter);
+    });
+  }
+
+  // Sync Settings drawer inputs
+  ($('setPollSec') as HTMLSelectElement).value = String(uiSettings.auto_refresh_sec);
+  ($('setShowHeaderAuto') as HTMLInputElement).checked = !!uiSettings.show_auto_refresh_in_header;
+  ($('setAnims') as HTMLInputElement).checked = !!uiSettings.animations;
+  ($('setHideLs') as HTMLInputElement).checked = !!uiSettings.hide_ls_by_default;
+  ($('setDefGpu') as HTMLSelectElement).value = uiSettings.default_gpu || 'T4';
+  ($('setShowTpus') as HTMLInputElement).checked = !!uiSettings.show_tpus;
+  ($('setDefFallback') as HTMLInputElement).checked = !!uiSettings.default_fallback;
+  ($('setDefHighMem') as HTMLInputElement).checked = !!uiSettings.default_high_mem;
+
+  if (cli) {
+    ($('setCliUpdate') as HTMLInputElement).checked = !!cli.enable_update_check;
+    ($('setCliPubApi') as HTMLInputElement).checked = !!cli.use_public_api;
+    $('cliVerSub').textContent = `${cli.cli_version || 'google-colab-cli'}${cli.latest_version ? ` · latest ${cli.latest_version}` : ''}`;
+    $('cliApiSub').textContent = `Tunnel API: ${cli.tunnel_api_supported ? 'OK' : 'N/A'} · Public API: ${cli.public_api_supported ? 'OK' : 'Unavailable'}`;
+  }
+
+  restartPolling();
+}
+
+function openSettingsDrawer() {
+  $('drawerBackdrop').classList.add('open');
+  $('settingsDrawer').classList.add('open');
+}
+
+function closeSettingsDrawer() {
+  $('drawerBackdrop').classList.remove('open');
+  $('settingsDrawer').classList.remove('open');
+}
+
+async function saveSettings() {
+  const nextUi: UiSettings = {
+    auto_refresh_sec: Number(($('setPollSec') as HTMLSelectElement).value) || 0,
+    show_auto_refresh_in_header: ($('setShowHeaderAuto') as HTMLInputElement).checked,
+    animations: ($('setAnims') as HTMLInputElement).checked,
+    hide_ls_by_default: ($('setHideLs') as HTMLInputElement).checked,
+    default_gpu: ($('setDefGpu') as HTMLSelectElement).value,
+    show_tpus: ($('setShowTpus') as HTMLInputElement).checked,
+    default_fallback: ($('setDefFallback') as HTMLInputElement).checked,
+    default_high_mem: ($('setDefHighMem') as HTMLInputElement).checked,
+  };
+  const nextCli = {
+    enable_update_check: ($('setCliUpdate') as HTMLInputElement).checked,
+    use_public_api: ($('setCliPubApi') as HTMLInputElement).checked,
+  };
+
+  if (isDemo) {
+    applyUiSettings(nextUi);
+    if (latestSnap) renderGpuGrid(latestSnap);
+    closeSettingsDrawer();
+    showBanner('Settings updated (demo preview)', 'ok');
+    return;
+  }
+
+  setBusy(true);
+  try {
+    const res = await app.callServerTool({
+      name: 'colab_save_settings',
+      arguments: { ui_settings: nextUi, cli_settings: nextCli },
+    });
+    const sc = res?.structuredContent as { ok?: boolean; message?: string; snapshot?: Snapshot } | undefined;
+    if (sc?.snapshot) renderSnapshot(sc.snapshot);
+    closeSettingsDrawer();
+    showBanner(sc?.message || 'Settings saved', sc?.ok ? 'ok' : 'err');
+  } catch (e) {
+    showBanner(`Save failed: ${String(e)}`, 'err');
+  } finally {
+    setBusy(false);
+  }
+}
+
+async function checkCliUpdate() {
+  if (isDemo) { showBanner('google-colab-cli is up to date (demo)', 'ok'); return; }
+  showBanner('Checking PyPI for google-colab-cli updates...', 'ok');
+  try {
+    const res = await app.callServerTool({ name: 'colab_check_update', arguments: {} });
+    const sc = res?.structuredContent as { ok?: boolean; message?: string } | undefined;
+    showBanner(sc?.message || 'Checked', sc?.ok ? 'ok' : 'err');
+  } catch (e) {
+    showBanner(`Update check failed: ${String(e)}`, 'err');
+  }
+}
+
+async function clearHistory(session = '') {
+  if (isDemo) { showBanner('Demo mode — history unchanged', 'ok'); return; }
+  setBusy(true);
+  try {
+    const res = await app.callServerTool({ name: 'colab_clear_history', arguments: { session } });
+    const sc = res?.structuredContent as { ok?: boolean; message?: string; snapshot?: Snapshot } | undefined;
+    if (sc?.snapshot) {
+      if (session && selectedSession === session) {
+        selectedSession = null;
+        selectedSessionEvents = [];
+      }
+      renderSnapshot(sc.snapshot);
+      if (activeTab === 'sessions') {
+        const merged = getMergedSessions(sc.snapshot);
+        if (merged.length > 0 && !selectedSession) selectSession(merged[0].name, merged[0].is_active);
+        else if (merged.length === 0) $('inspLogs').innerHTML = `<div class="empty">No sessions remaining.</div>`;
+      }
+    }
+    showBanner(sc?.message || 'Cleared history', sc?.ok ? 'ok' : 'err');
+  } catch (e) {
+    showBanner(`Clear failed: ${String(e)}`, 'err');
+  } finally {
+    setBusy(false);
+  }
+}
+
 function renderSnapshot(snap: Snapshot) {
   latestSnap = snap;
+  if (snap.ui_settings) {
+    applyUiSettings(snap.ui_settings, snap.cli_settings);
+  }
   const dot = $('statusDot');
   const statusText = $('statusText');
   const bal = snap.usage?.balance;
@@ -605,10 +781,10 @@ function renderSnapshot(snap: Snapshot) {
 }
 
 const QUICK_RUN_PRESETS: Record<string, string> = {
-  smi: 'import subprocess; print(subprocess.check_output(["nvidia-smi"], text=True))',
-  sys: 'import subprocess; print(subprocess.check_output(["df", "-h", "/content"], text=True)); print(subprocess.check_output(["free", "-h"], text=True))',
-  torch: 'import torch; print("PyTorch:", torch.__version__, "CUDA:", torch.cuda.is_available(), "Device:", torch.cuda.get_device_name(0) if torch.cuda.is_available() else "None")',
-  files: 'import os; print("\\n".join(sorted(os.listdir("/content"))[:40]))',
+  smi: '# Quick-Run: nvidia-smi\nimport subprocess; print(subprocess.check_output(["nvidia-smi"], text=True))',
+  sys: '# Quick-Run: Disk & RAM\nimport subprocess; print(subprocess.check_output(["df", "-h", "/content"], text=True)); print(subprocess.check_output(["free", "-h"], text=True))',
+  torch: '# Quick-Run: PyTorch CUDA check\nimport torch; print("PyTorch:", torch.__version__, "CUDA:", torch.cuda.is_available(), "Device:", torch.cuda.get_device_name(0) if torch.cuda.is_available() else "None")',
+  files: '# Quick-Run: List /content\nimport os; print("\\n".join(sorted(os.listdir("/content"))[:40]))',
 };
 
 async function runQuickSnippet(code: string) {
@@ -637,6 +813,8 @@ function setBusy(v: boolean) {
 
 async function refreshNow() {
   if (busy || isDemo) return;
+  const btn = $('btnRefresh');
+  btn.classList.add('spinning');
   try {
     const res = await app.callServerTool({ name: 'colab_get_status', arguments: {} });
     if (res?.structuredContent) {
@@ -644,6 +822,8 @@ async function refreshNow() {
     }
   } catch (e) {
     showBanner(`Refresh failed: ${String(e)}`, 'err');
+  } finally {
+    btn.classList.remove('spinning');
   }
 }
 
@@ -713,14 +893,23 @@ async function openSessionWeb(name: string) {
   }
 }
 
+function restartPolling() {
+  if (pollTimer !== null) {
+    window.clearInterval(pollTimer);
+    pollTimer = null;
+  }
+  if (isDemo) return;
+  const chk = $('autoChk') as HTMLInputElement;
+  const sec = uiSettings.auto_refresh_sec;
+  if (sec > 0 && chk.checked) {
+    pollTimer = window.setInterval(() => refreshNow(), sec * 1000);
+  }
+}
+
 function setupPolling() {
   const chk = $('autoChk') as HTMLInputElement;
-  const restart = () => {
-    if (pollTimer !== null) window.clearInterval(pollTimer);
-    pollTimer = chk.checked ? window.setInterval(() => refreshNow(), 15000) : null;
-  };
-  chk.onchange = restart;
-  restart();
+  chk.onchange = () => restartPolling();
+  restartPolling();
 }
 
 function getDemoSnapshot(): Snapshot {
@@ -800,6 +989,13 @@ $('btnRefresh').onclick = () => refreshNow();
 $('btnStopAll').onclick = () => stopAll();
 $('btnLaunch').onclick = () => launchVm();
 $('bannerClose').onclick = () => hideBanner();
+$('btnSettings').onclick = () => openSettingsDrawer();
+$('btnCloseDrawer').onclick = () => closeSettingsDrawer();
+$('drawerBackdrop').onclick = () => closeSettingsDrawer();
+$('btnSaveSettings').onclick = () => saveSettings();
+$('btnCheckUpdate').onclick = () => checkCliUpdate();
+$('btnClearHistory').onclick = () => clearHistory('');
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeSettingsDrawer(); });
 
 document.querySelectorAll('#logFilters .fpill').forEach((el) => {
   (el as HTMLButtonElement).onclick = () => {
@@ -850,6 +1046,7 @@ app.onhostcontextchanged = (ctx) => {
     const tabParam = new URLSearchParams(window.location.search).get('tab');
     if (tabParam) switchTab(tabParam);
     if (tabParam === 'sessions') selectSession('blackwell-3d', true, true);
+    if (new URLSearchParams(window.location.search).get('drawer') === '1') openSettingsDrawer();
     return;
   }
   await app.connect();

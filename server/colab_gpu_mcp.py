@@ -29,18 +29,32 @@ SERVER_DIR = Path(__file__).resolve().parent
 DEFAULT_HTML_PATH = SERVER_DIR / "dashboard.html"
 
 GPU_TIERS = [
-    {"id": "T4",   "label": "NVIDIA T4",               "vram": "16 GB", "arch": "Turing",    "cu_per_hr": 1.32,  "best_for": "Fast boot, Cycles renders, light ML"},
-    {"id": "L4",   "label": "NVIDIA L4",               "vram": "24 GB", "arch": "Ada",       "cu_per_hr": 4.82,  "best_for": "TRELLIS / Flux, fast OptiX bakes"},
-    {"id": "G4",   "label": "RTX PRO 6000 Blackwell",  "vram": "96 GB", "arch": "Blackwell", "cu_per_hr": 10.00, "best_for": "96 GB VRAM AI 3D, 70B LLMs, heavy Cycles"},
-    {"id": "A100", "label": "NVIDIA A100",             "vram": "80 GB", "arch": "Ampere",    "cu_per_hr": 15.00, "best_for": "Heavy training & multi-model pipelines"},
-    {"id": "H100", "label": "NVIDIA H100",             "vram": "80 GB", "arch": "Hopper",    "cu_per_hr": 22.00, "best_for": "Maximum throughput training / inference"},
+    {"id": "T4",   "label": "NVIDIA T4",               "vram": "16 GB", "arch": "Turing",    "cu_per_hr": 1.32,  "kind": "gpu", "best_for": "Fast boot, Cycles renders, light ML"},
+    {"id": "L4",   "label": "NVIDIA L4",               "vram": "24 GB", "arch": "Ada",       "cu_per_hr": 4.82,  "kind": "gpu", "best_for": "TRELLIS / Flux, fast OptiX bakes"},
+    {"id": "G4",   "label": "RTX PRO 6000 Blackwell",  "vram": "96 GB", "arch": "Blackwell", "cu_per_hr": 10.00, "kind": "gpu", "best_for": "96 GB VRAM AI 3D, 70B LLMs, heavy Cycles"},
+    {"id": "A100", "label": "NVIDIA A100",             "vram": "80 GB", "arch": "Ampere",    "cu_per_hr": 15.00, "kind": "gpu", "best_for": "Heavy training & multi-model pipelines"},
+    {"id": "H100", "label": "NVIDIA H100",             "vram": "80 GB", "arch": "Hopper",    "cu_per_hr": 22.00, "kind": "gpu", "best_for": "Maximum throughput training / inference"},
+    {"id": "V5E1", "label": "Google TPU v5e-1",        "vram": "16 GB", "arch": "TPU v5e",   "cu_per_hr": 3.50,  "kind": "tpu", "best_for": "JAX / Flax / PyTorch XLA workloads"},
+    {"id": "V6E1", "label": "Google TPU v6e-1",        "vram": "32 GB", "arch": "Trillium",  "cu_per_hr": 5.50,  "kind": "tpu", "best_for": "Next-gen JAX / XLA training & inference"},
 ]
 
 TIER_CU_RATE: dict[str, float] = {t["id"]: float(t["cu_per_hr"]) for t in GPU_TIERS}
 TIER_CU_RATE["CPU"] = 0.0
 TIER_CU_RATE["NONE"] = 0.0
 
-ALLOWED_GPUS = {"CPU", "T4", "L4", "G4", "A100", "H100"}
+ALLOWED_GPUS = {"CPU", "T4", "L4", "G4", "A100", "H100", "V5E1", "V6E1"}
+TPU_TIERS = {"V5E1", "V6E1"}
+
+DEFAULT_UI_SETTINGS: dict[str, Any] = {
+    "auto_refresh_sec": 15,
+    "show_auto_refresh_in_header": False,
+    "default_gpu": "T4",
+    "default_fallback": True,
+    "default_high_mem": False,
+    "show_tpus": False,
+    "hide_ls_by_default": True,
+    "animations": True,
+}
 SESSION_NAME_RE = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$")
 ANSI_RE = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
 
@@ -68,11 +82,92 @@ def _strip_ansi(s: str) -> str:
     return ANSI_RE.sub("", s)
 
 
+def _colab_config_dir() -> Path:
+    return Path.home() / ".config" / "colab-cli"
+
+
 def _colab_history_dir() -> Path:
     override = os.environ.get("COLAB_CLI_HISTORY_DIR", "").strip()
     if override:
         return Path(override)
-    return Path.home() / ".config" / "colab-cli" / "history"
+    return _colab_config_dir() / "history"
+
+
+def _load_ui_settings() -> dict[str, Any]:
+    cfg = dict(DEFAULT_UI_SETTINGS)
+    fp = _colab_config_dir() / "antigravity-ui.json"
+    if fp.is_file():
+        try:
+            data = json.loads(fp.read_text(encoding="utf-8"))
+            if isinstance(data, dict):
+                for k in DEFAULT_UI_SETTINGS:
+                    if k in data:
+                        cfg[k] = data[k]
+        except Exception:
+            pass
+    return cfg
+
+
+def _save_ui_settings(patch: dict[str, Any]) -> dict[str, Any]:
+    cfg = _load_ui_settings()
+    if "auto_refresh_sec" in patch:
+        try:
+            v = int(patch["auto_refresh_sec"])
+            cfg["auto_refresh_sec"] = v if v in (0, 10, 15, 30, 60) else 15
+        except Exception:
+            pass
+    if "default_gpu" in patch and str(patch["default_gpu"]).upper() in ALLOWED_GPUS:
+        cfg["default_gpu"] = str(patch["default_gpu"]).upper()
+    for bk in ("show_auto_refresh_in_header", "default_fallback", "default_high_mem", "show_tpus", "hide_ls_by_default", "animations"):
+        if bk in patch:
+            cfg[bk] = bool(patch[bk])
+    fp = _colab_config_dir() / "antigravity-ui.json"
+    fp.parent.mkdir(parents=True, exist_ok=True)
+    fp.write_text(json.dumps(cfg, indent=2), encoding="utf-8")
+    return cfg
+
+
+def _load_cli_settings() -> dict[str, Any]:
+    fp = _colab_config_dir() / "settings.json"
+    out = {
+        "enable_update_check": True,
+        "use_public_api": False,
+        "latest_version": "",
+        "public_api_supported": False,
+        "tunnel_api_supported": True,
+        "cli_version": "",
+        "config_path": str(_colab_config_dir()),
+    }
+    if fp.is_file():
+        try:
+            raw = json.loads(fp.read_text(encoding="utf-8"))
+            if isinstance(raw, dict):
+                for k in ("enable_update_check", "use_public_api", "latest_version", "public_api_supported", "tunnel_api_supported"):
+                    if k in raw:
+                        out[k] = raw[k]
+        except Exception:
+            pass
+    rc, ver = _run_colab("version", timeout=8)
+    if rc == 0 and ver:
+        out["cli_version"] = ver.splitlines()[0].strip()
+    return out
+
+
+def _save_cli_settings(patch: dict[str, Any]) -> dict[str, Any]:
+    fp = _colab_config_dir() / "settings.json"
+    raw: dict[str, Any] = {}
+    if fp.is_file():
+        try:
+            raw = json.loads(fp.read_text(encoding="utf-8"))
+        except Exception:
+            raw = {}
+    if "enable_update_check" in patch:
+        raw["enable_update_check"] = bool(patch["enable_update_check"])
+    if "use_public_api" in patch:
+        raw["use_public_api"] = bool(patch["use_public_api"])
+    fp.parent.mkdir(parents=True, exist_ok=True)
+    fp.write_text(json.dumps(raw, indent=2), encoding="utf-8")
+    return _load_cli_settings()
 
 
 def _find_colab_exe() -> str | None:
@@ -131,13 +226,32 @@ def _parse_sessions(raw: str) -> list[dict[str, Any]]:
             continue
         if s.upper().startswith("NAME") or set(s) <= {"-", " ", "─", "┌", "┐", "└", "┘", "│", "├", "┤", "┬", "┴", "┼"}:
             continue
-        cleaned = s.strip("│").strip()
+        # Native google-colab-cli format: "[name] endpoint | Hardware: T4 | Shape: Standard | Variant: GPU"
+        m_br = re.match(r"^\[([^\]]+)\]\s*(.*)$", s)
+        if m_br:
+            name = m_br.group(1).strip()
+            rest = m_br.group(2).strip()
+            parts = [p.strip() for p in rest.split("|") if p.strip()]
+            gpu_match = re.search(r"Hardware:\s*([A-Za-z0-9_]+)", rest, re.IGNORECASE) or re.search(
+                r"\b(T4|L4|G4|A100|H100|V5E1|V6E1|CPU)\b", rest, re.IGNORECASE
+            )
+            gpu = gpu_match.group(1).upper() if gpu_match else "CPU"
+            if gpu == "NONE":
+                gpu = "CPU"
+            sessions.append({
+                "name": name,
+                "gpu": gpu,
+                "details": " · ".join(parts),
+            })
+            continue
+        # Fallback table format
+        cleaned = s.strip("│|").strip()
         if not cleaned or cleaned.upper().startswith("NAME"):
             continue
-        parts = [p.strip() for p in re.split(r"\s{2,}|\s*│\s*", cleaned) if p.strip()]
+        parts = [p.strip() for p in re.split(r"\s{2,}|\s*[│|]\s*", cleaned) if p.strip()]
         if not parts:
             continue
-        name = parts[0]
+        name = parts[0].strip("[]")
         details = " · ".join(parts[1:]) if len(parts) > 1 else ""
         gpu_match = re.search(r"\b(T4|L4|G4|A100|H100|V5E1|V6E1|CPU)\b", cleaned, re.IGNORECASE)
         gpu = gpu_match.group(1).upper() if gpu_match else "VM"
@@ -256,10 +370,16 @@ def _summarize_code_title(code: str, full_out: str = "") -> str:
                 return s.strip("= ").strip()[:92]
             if s.startswith("Zipped "):
                 return s[:92]
-    # 3. First meaningful non-import code line
+    # 3. First meaningful non-import code line (including inline `;` statements on 1-liners!)
     for line in code.splitlines():
         s = line.strip()
-        if not s or s.startswith(("import ", "from ", "#")):
+        if not s or s.startswith("#"):
+            continue
+        if s.startswith(("import ", "from ")):
+            if ";" in s:
+                tail = s.split(";", 1)[1].strip()
+                if tail:
+                    return tail[:92]
             continue
         return s[:92]
     return "Python execution"
@@ -578,6 +698,8 @@ def _collect_snapshot() -> dict[str, Any]:
         "gpu_tiers": GPU_TIERS,
         "history": list(_BURN_HISTORY),
         "timings": _scan_optional_timings(),
+        "ui_settings": _load_ui_settings(),
+        "cli_settings": _load_cli_settings(),
         "error": err,
     }
 
@@ -668,6 +790,7 @@ def colab_probe_gpu(name: str) -> CallToolResult:
             structuredContent={"ok": False, "message": "Invalid session name"},
         )
     probe_code = (
+        "# Live GPU Telemetry Probe (nvidia-smi + top processes)\n"
         "import json, shutil, subprocess\n"
         "info = {'gpu': None, 'procs': []}\n"
         "if shutil.which('nvidia-smi'):\n"
@@ -770,7 +893,7 @@ def colab_start_session(name: str = "gpu-worker", gpu: str = "T4", high_mem: boo
         )
 
     cascade = [gpu_u]
-    if fallback and gpu_u != "CPU":
+    if fallback and gpu_u not in ("CPU", *TPU_TIERS):
         order = ["H100", "G4", "A100", "L4", "T4"]
         if gpu_u in order:
             cascade = order[order.index(gpu_u):]
@@ -782,9 +905,11 @@ def colab_start_session(name: str = "gpu-worker", gpu: str = "T4", high_mem: boo
     for tier in cascade:
         tried.append(tier)
         args = ["new", "-s", clean_name]
-        if tier != "CPU":
+        if tier in TPU_TIERS:
+            args += ["--tpu", tier]
+        elif tier != "CPU":
             args += ["--gpu", tier]
-        if high_mem and tier not in ("L4",):
+        if high_mem and tier not in ("L4", *TPU_TIERS):
             args.append("--high-mem")
         rc, out = _run_colab(*args, timeout=45)
         last_out = out
@@ -860,6 +985,67 @@ def colab_session_url(name: str) -> CallToolResult:
     return CallToolResult(
         content=[TextContent(type="text", text=url or out)],
         structuredContent={"ok": bool(url), "url": url, "message": out},
+    )
+
+
+@mcp.tool(name="colab_save_settings", meta=APP_ONLY_META)
+def colab_save_settings(ui_settings: dict[str, Any] | None = None, cli_settings: dict[str, Any] | None = None) -> CallToolResult:
+    """App-only action: persist dashboard UX preferences and google-colab-cli settings.json options."""
+    if ui_settings:
+        _save_ui_settings(ui_settings)
+    if cli_settings:
+        _save_cli_settings(cli_settings)
+    snap = _collect_snapshot()
+    return CallToolResult(
+        content=[TextContent(type="text", text="Settings saved")],
+        structuredContent={"ok": True, "message": "Settings saved", "snapshot": snap},
+    )
+
+
+@mcp.tool(name="colab_check_update", meta=APP_ONLY_META)
+def colab_check_update() -> CallToolResult:
+    """App-only helper: check PyPI for google-colab-cli updates."""
+    rc, out = _run_colab("update", timeout=20)
+    return CallToolResult(
+        content=[TextContent(type="text", text=out or "Checked")],
+        structuredContent={"ok": rc == 0, "message": out or "Up to date"},
+    )
+
+
+@mcp.tool(name="colab_clear_history", meta=APP_ONLY_META)
+def colab_clear_history(session: str = "") -> CallToolResult:
+    """App-only maintenance: remove completed session history logs (never removes active sessions)."""
+    snap_pre = _collect_snapshot()
+    active_names = {s["name"] for s in snap_pre.get("sessions", [])}
+    hdir = _colab_history_dir()
+    removed = 0
+    if hdir.is_dir():
+        clean = session.strip()
+        if clean:
+            if not SESSION_NAME_RE.match(clean):
+                return CallToolResult(
+                    content=[TextContent(type="text", text="Invalid session name")],
+                    structuredContent={"ok": False, "message": "Invalid session name"},
+                )
+            if clean in active_names:
+                return CallToolResult(
+                    content=[TextContent(type="text", text="Cannot clear active session")],
+                    structuredContent={"ok": False, "message": f"Stop '{clean}' before clearing its history."},
+                )
+            fp = hdir / f"{clean}.jsonl"
+            if fp.is_file():
+                fp.unlink()
+                removed = 1
+        else:
+            for fp in list(hdir.glob("*.jsonl")):
+                if fp.stem not in active_names:
+                    fp.unlink()
+                    removed += 1
+    snap = _collect_snapshot()
+    msg = f"Cleared {removed} completed session log{'s' if removed != 1 else ''}"
+    return CallToolResult(
+        content=[TextContent(type="text", text=msg)],
+        structuredContent={"ok": True, "removed": removed, "message": msg, "snapshot": snap},
     )
 
 

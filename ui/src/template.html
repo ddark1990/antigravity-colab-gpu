@@ -6,131 +6,203 @@
 <title>Colab GPU — Antigravity Dashboard</title>
 <style>
   :root {
-    --bg: var(--color-background-primary, #090c12);
-    --surface: var(--color-background-secondary, #111622);
-    --surface-2: var(--color-background-tertiary, #182032);
-    --text: var(--color-text-primary, #eef3fb);
-    --muted: var(--color-text-secondary, #8b9bb4);
-    --border: var(--color-border-primary, rgba(148, 163, 184, 0.16));
-    --border-strong: rgba(148, 163, 184, 0.28);
-    --ok: var(--color-text-success, #34d399);
-    --warn: var(--color-text-warning, #fbbf24);
-    --danger: var(--color-text-danger, #f87171);
-    --nv: #76b900;
-    --cyan: #22d3ee;
-    --violet: #a78bfa;
-    --radius: 14px;
-    --font: var(--font-sans, Inter, system-ui, -apple-system, Segoe UI, sans-serif);
+    --bg: var(--color-background-primary, #0c0e12);
+    --surface: var(--color-background-secondary, #13161c);
+    --surface-2: var(--color-background-tertiary, #1a1e26);
+    --surface-hover: rgba(255, 255, 255, 0.035);
+    --text: var(--color-text-primary, #eef0f4);
+    --text-soft: #c5cbd6;
+    --muted: var(--color-text-secondary, #858d9d);
+    --border: var(--color-border-primary, rgba(255, 255, 255, 0.08));
+    --border-strong: rgba(255, 255, 255, 0.14);
+    --accent: #3b82f6;
+    --accent-soft: rgba(59, 130, 246, 0.12);
+    --accent-border: rgba(59, 130, 246, 0.36);
+    --ok: var(--color-text-success, #22c55e);
+    --warn: var(--color-text-warning, #eab308);
+    --danger: var(--color-text-danger, #ef4444);
+    --radius: 12px;
+    --font: var(--font-sans, Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif);
     --mono: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace);
   }
   * { box-sizing: border-box; }
   html, body {
     margin: 0; padding: 0;
     background: var(--bg); color: var(--text);
-    font-family: var(--font); font-size: 13px; line-height: 1.45;
+    font-family: var(--font); font-size: 13px; line-height: 1.5;
     -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
   }
   .shell {
-    max-width: 1240px; margin: 0 auto; padding: 20px 22px 36px;
-    background-image:
-      radial-gradient(640px 240px at 8% -4%, rgba(118, 185, 0, 0.10), transparent 70%),
-      radial-gradient(600px 260px at 92% -6%, rgba(34, 211, 238, 0.10), transparent 70%);
+    max-width: 1200px; margin: 0 auto; padding: 22px 24px 40px;
   }
 
   /* Header */
   .topbar {
     display: flex; justify-content: space-between; align-items: center;
-    gap: 16px; flex-wrap: wrap; margin-bottom: 18px;
+    gap: 16px; flex-wrap: wrap; padding-bottom: 18px; margin-bottom: 20px;
+    border-bottom: 1px solid var(--border);
   }
-  .brand { display: flex; align-items: center; gap: 13px; }
+  .brand { display: flex; align-items: center; gap: 12px; }
   .logo-box {
-    width: 42px; height: 42px; border-radius: 12px; flex-shrink: 0;
-    background: linear-gradient(135deg, rgba(118,185,0,0.22), rgba(34,211,238,0.20));
-    border: 1px solid rgba(118,185,0,0.42);
-    box-shadow: 0 4px 18px rgba(118,185,0,0.14);
-    display: grid; place-items: center;
+    width: 36px; height: 36px; border-radius: 9px; flex-shrink: 0;
+    background: var(--surface-2); border: 1px solid var(--border-strong);
+    display: grid; place-items: center; color: var(--text);
   }
   .brand-title {
-    margin: 0; font-size: 19px; font-weight: 800; letter-spacing: -0.025em;
+    margin: 0; font-size: 16px; font-weight: 600; letter-spacing: -0.02em;
     display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
   }
   .pill-brand {
-    font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: .07em;
-    padding: 3px 8px; border-radius: 999px;
-    background: linear-gradient(90deg, rgba(118,185,0,0.20), rgba(34,211,238,0.20));
-    border: 1px solid rgba(34,211,238,0.34); color: var(--cyan);
+    font-size: 10.5px; font-weight: 500; letter-spacing: .01em;
+    padding: 2px 8px; border-radius: 999px;
+    background: var(--surface-2); border: 1px solid var(--border); color: var(--muted);
   }
   .brand-sub {
-    margin-top: 3px; font-size: 12px; color: var(--muted);
-    display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+    margin-top: 2px; font-size: 12px; color: var(--muted);
+    display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
   }
   .status-pill {
     display: inline-flex; align-items: center; gap: 6px;
-    padding: 2px 9px; border-radius: 999px; font-size: 11.5px; font-weight: 600;
-    background: var(--surface); border: 1px solid var(--border);
+    font-size: 12px; font-weight: 500; color: var(--text-soft);
   }
-  .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--ok); }
-  .dot.burn { background: var(--warn); box-shadow: 0 0 8px var(--warn); animation: pulse 1.5s infinite; }
+  .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--ok); }
+  .dot.burn { background: var(--warn); animation: pulse 2s ease-in-out infinite; }
   .dot.err { background: var(--danger); }
-  @keyframes pulse { 0%,100% { opacity: 1; } 50% { opacity: .4; } }
+  @keyframes pulse { 0%,100% { opacity: 1; } 50% { opacity: .35; } }
 
   .actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
   button {
-    font-family: inherit; font-size: 12px; font-weight: 600;
-    padding: 7px 13px; border-radius: 9px; cursor: pointer;
-    border: 1px solid var(--border); background: var(--surface); color: var(--text);
+    font-family: inherit; font-size: 12px; font-weight: 500;
+    padding: 6px 12px; border-radius: 8px; cursor: pointer;
+    border: 1px solid var(--border); background: var(--surface); color: var(--text-soft);
     display: inline-flex; align-items: center; gap: 6px;
-    transition: all .15s ease;
+    transition: background .15s ease, border-color .15s ease, color .15s ease, transform .1s ease;
   }
-  button:hover:not(:disabled) { border-color: var(--cyan); background: var(--surface-2); }
-  button:active:not(:disabled) { transform: translateY(1px); }
+  button:hover:not(:disabled) { border-color: var(--border-strong); background: var(--surface-2); color: var(--text); }
+  button:active:not(:disabled) { transform: scale(0.985); }
   button:disabled { opacity: .45; cursor: not-allowed; }
   button.primary {
-    background: linear-gradient(135deg, #16a34a, #0891b2);
-    border-color: rgba(118,185,0,0.55); color: #fff;
-    box-shadow: 0 4px 14px rgba(8, 145, 178, 0.22);
+    background: var(--text); border-color: var(--text); color: var(--bg); font-weight: 600;
   }
-  button.primary:hover:not(:disabled) { filter: brightness(1.08); border-color: var(--cyan); }
+  button.primary:hover:not(:disabled) { opacity: .9; background: var(--text); color: var(--bg); }
   button.danger {
-    background: rgba(239, 68, 68, 0.12); border-color: rgba(239, 68, 68, 0.42); color: var(--danger);
+    background: transparent; border-color: rgba(239, 68, 68, 0.30); color: #f87171;
   }
-  button.danger:hover:not(:disabled) { background: rgba(239, 68, 68, 0.22); border-color: var(--danger); }
+  button.danger:hover:not(:disabled) { background: rgba(239, 68, 68, 0.10); border-color: rgba(239, 68, 68, 0.50); color: #fca5a5; }
   button.ghost { background: transparent; border-color: transparent; color: var(--muted); }
-  button.ghost:hover:not(:disabled) { color: var(--text); background: var(--surface-2); border-color: var(--border); }
-  button.sm { padding: 4px 9px; font-size: 11px; border-radius: 7px; }
+  button.ghost:hover:not(:disabled) { color: var(--text); background: var(--surface-hover); border-color: transparent; }
+  button.sm { padding: 4px 9px; font-size: 11.5px; border-radius: 7px; }
 
   .chk { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); cursor: pointer; user-select: none; }
-  .chk input { accent-color: var(--nv); }
+  .chk input { accent-color: var(--accent); }
 
   /* Toast Banner */
   .banner {
-    display: none; padding: 11px 14px; border-radius: 11px; margin-bottom: 14px;
+    display: none; padding: 10px 14px; border-radius: 9px; margin-bottom: 16px;
     font-size: 12.5px; border: 1px solid var(--border); background: var(--surface);
   }
-  .banner.show { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
-  .banner.err { border-color: rgba(248,113,113,.45); background: rgba(248,113,113,.10); color: var(--danger); }
-  .banner.ok { border-color: rgba(52,211,153,.42); background: rgba(52,211,153,.10); color: var(--ok); }
+  .banner.show { display: flex; justify-content: space-between; align-items: center; gap: 10px; animation: panelIn .2s ease; }
+  .banner.err { border-color: rgba(239,68,68,.35); background: rgba(239,68,68,.08); color: #fca5a5; }
+  .banner.ok { border-color: rgba(34,197,94,.30); background: rgba(34,197,94,.07); color: #86efac; }
 
-  /* KPI Grid */
-  .kpi-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin-bottom: 18px; }
+  /* Motion & Micro-polish (subtle, calm, GPU-composited) */
+  @keyframes fadeRise {
+    from { opacity: 0; transform: translateY(6px); }
+    to   { opacity: 1; transform: translateY(0); }
+  }
+  @keyframes panelIn {
+    from { opacity: 0; transform: translateY(4px); }
+    to   { opacity: 1; transform: translateY(0); }
+  }
+  @keyframes spin {
+    from { transform: rotate(0deg); }
+    to   { transform: rotate(360deg); }
+  }
+
+  /* KPI Grid — Clean Metric Strip */
+  .kpi-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin-bottom: 20px; }
   @media (max-width: 860px) { .kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
   @media (max-width: 480px) { .kpi-grid { grid-template-columns: 1fr; } }
   .kpi {
     background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius);
-    padding: 15px 16px; position: relative; overflow: hidden;
-    transition: border-color .15s;
+    padding: 15px 16px; position: relative;
+    transition: border-color .18s ease, background .18s ease;
+    animation: fadeRise .28s cubic-bezier(0.22, 1, 0.36, 1) backwards;
   }
-  .kpi:hover { border-color: var(--border-strong); }
+  .kpi:nth-child(2) { animation-delay: .03s; }
+  .kpi:nth-child(3) { animation-delay: .06s; }
+  .kpi:nth-child(4) { animation-delay: .09s; }
+  .kpi:hover { border-color: var(--border-strong); background: var(--surface-2); }
   .kpi-top { display: flex; justify-content: space-between; align-items: center; }
-  .kpi-label { font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); font-weight: 700; }
-  .kpi-ico {
-    width: 28px; height: 28px; border-radius: 8px;
-    background: var(--surface-2); border: 1px solid var(--border);
-    display: grid; place-items: center; color: var(--cyan);
-  }
-  .kpi-val { font-size: 26px; font-weight: 800; letter-spacing: -0.025em; margin-top: 8px; font-variant-numeric: tabular-nums; }
+  .kpi-label { font-size: 11.5px; color: var(--muted); font-weight: 500; }
+  .kpi-ico { color: var(--muted); display: grid; place-items: center; opacity: .8; }
+  .kpi-val { font-size: 24px; font-weight: 600; letter-spacing: -0.025em; margin-top: 8px; font-variant-numeric: tabular-nums; color: var(--text); }
   .kpi-sub { font-size: 11.5px; color: var(--muted); margin-top: 4px; }
-  .c-ok { color: var(--ok); } .c-warn { color: var(--warn); } .c-cyan { color: var(--cyan); } .c-nv { color: var(--nv); }
+  .c-ok { color: var(--text); } .c-warn { color: #facc15; } .c-cyan { color: var(--text); } .c-nv { color: var(--text); }
+
+  .panel { display: none; }
+  .panel.active { display: block; animation: panelIn .2s cubic-bezier(0.22, 1, 0.36, 1); }
+  .spinning svg { animation: spin .75s linear infinite; }
+
+  /* Settings Slide-Over Drawer */
+  .drawer-backdrop {
+    position: fixed; inset: 0; z-index: 40;
+    background: rgba(0, 0, 0, 0.52); backdrop-filter: blur(4px);
+    opacity: 0; pointer-events: none; transition: opacity .2s ease;
+  }
+  .drawer-backdrop.open { opacity: 1; pointer-events: auto; }
+  .drawer {
+    position: fixed; top: 0; right: 0; bottom: 0; z-index: 50;
+    width: min(400px, 92vw); background: var(--surface);
+    border-left: 1px solid var(--border-strong);
+    box-shadow: -12px 0 36px rgba(0, 0, 0, 0.35);
+    display: flex; flex-direction: column;
+    transform: translateX(102%); transition: transform .24s cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  .drawer.open { transform: translateX(0); }
+  .drawer-head {
+    padding: 16px 18px; border-bottom: 1px solid var(--border);
+    display: flex; justify-content: space-between; align-items: center; gap: 10px;
+  }
+  .drawer-body { padding: 16px 18px; overflow-y: auto; flex: 1; display: flex; flex-direction: column; gap: 18px; }
+  .drawer-foot {
+    padding: 13px 18px; border-top: 1px solid var(--border);
+    display: flex; justify-content: space-between; align-items: center; gap: 8px;
+  }
+  .set-group { display: flex; flex-direction: column; gap: 8px; }
+  .set-title { font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); font-weight: 600; }
+  .set-row {
+    display: flex; justify-content: space-between; align-items: center; gap: 12px;
+    padding: 10px 12px; border-radius: 9px; background: var(--bg); border: 1px solid var(--border);
+  }
+  .set-row-info { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+  .set-row-label { font-size: 12.5px; font-weight: 500; color: var(--text); }
+  .set-row-sub { font-size: 11px; color: var(--muted); }
+  select {
+    background: var(--surface); color: var(--text); border: 1px solid var(--border-strong);
+    border-radius: 7px; padding: 5px 9px; font-size: 12px; font-family: inherit; cursor: pointer;
+  }
+  .sw { position: relative; display: inline-block; width: 36px; height: 20px; flex-shrink: 0; }
+  .sw input { opacity: 0; width: 0; height: 0; }
+  .sw-track {
+    position: absolute; inset: 0; border-radius: 999px; cursor: pointer;
+    background: var(--surface-2); border: 1px solid var(--border-strong); transition: all .18s ease;
+  }
+  .sw-track::after {
+    content: ""; position: absolute; left: 2px; top: 2px; width: 14px; height: 14px;
+    border-radius: 50%; background: var(--muted); transition: transform .18s cubic-bezier(0.22, 1, 0.36, 1), background .18s;
+  }
+  .sw input:checked + .sw-track { background: var(--accent); border-color: var(--accent); }
+  .sw input:checked + .sw-track::after { transform: translateX(16px); background: #fff; }
+  .icon-btn { padding: 6px 8px; }
+
+  body.no-anim *, body.no-anim *::before, body.no-anim *::after {
+    animation: none !important; transition: none !important;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after { animation: none !important; transition: none !important; }
+  }
 
   /* Segmented Navigation */
   .nav-bar {
@@ -138,26 +210,22 @@
     flex-wrap: wrap; margin-bottom: 16px;
   }
   .tabs {
-    display: inline-flex; gap: 4px; padding: 4px; border-radius: 11px;
+    display: inline-flex; gap: 2px; padding: 3px; border-radius: 10px;
     background: var(--surface); border: 1px solid var(--border);
   }
   .tab {
-    padding: 6px 14px; border-radius: 8px; font-size: 12px; font-weight: 600;
-    border: none; background: transparent; color: var(--muted); cursor: pointer;
+    padding: 6px 13px; border-radius: 7px; font-size: 12px; font-weight: 500;
+    border: 1px solid transparent; background: transparent; color: var(--muted); cursor: pointer;
   }
-  .tab:hover { color: var(--text); background: var(--surface-2); }
+  .tab:hover { color: var(--text); background: transparent; border-color: transparent; }
   .tab.active {
-    background: linear-gradient(135deg, rgba(118,185,0,0.22), rgba(34,211,238,0.22));
-    color: var(--text); border: 1px solid rgba(34,211,238,0.34);
+    background: var(--surface-2); color: var(--text); border-color: var(--border-strong);
   }
   .tab-count {
     font-size: 10.5px; padding: 1px 6px; border-radius: 999px;
-    background: var(--surface-2); color: var(--muted); margin-left: 4px;
+    background: var(--bg); color: var(--muted); margin-left: 5px;
   }
-  .tab.active .tab-count { background: rgba(34,211,238,0.22); color: var(--cyan); }
-
-  .panel { display: none; }
-  .panel.active { display: block; }
+  .tab.active .tab-count { color: var(--text-soft); }
 
   /* Cards & Grids */
   .grid-main { display: grid; grid-template-columns: 1.25fr 1fr; gap: 16px; }
@@ -167,115 +235,117 @@
     background: var(--surface); border: 1px solid var(--border);
     border-radius: var(--radius); padding: 16px 18px; margin-bottom: 16px;
   }
-  .card-head { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-bottom: 13px; flex-wrap: wrap; }
-  .card h2 { margin: 0; font-size: 14px; font-weight: 700; letter-spacing: -0.01em; }
+  .card-head { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-bottom: 14px; flex-wrap: wrap; }
+  .card h2 { margin: 0; font-size: 13.5px; font-weight: 600; letter-spacing: -0.01em; color: var(--text); }
   .hint { font-size: 11.5px; color: var(--muted); }
 
-  /* Visual GPU Picker Cards */
+  /* Clean GPU Tier Selector Cards */
   .gpu-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 9px; margin-bottom: 14px; }
   @media (max-width: 600px) { .gpu-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
   .gpu-card {
-    text-align: left; padding: 11px 12px; border-radius: 11px; cursor: pointer;
+    text-align: left; padding: 11px 12px; border-radius: 10px; cursor: pointer;
     background: var(--bg); border: 1px solid var(--border); transition: all .15s ease;
     display: flex; flex-direction: column; gap: 4px;
   }
-  .gpu-card:hover { border-color: var(--cyan); transform: translateY(-1px); }
+  .gpu-card:hover { border-color: var(--border-strong); background: var(--surface-2); }
   .gpu-card.active {
-    background: linear-gradient(145deg, rgba(118,185,0,0.14), rgba(34,211,238,0.10));
-    border-color: var(--nv);
-    box-shadow: 0 0 0 1px rgba(118,185,0,0.32);
+    background: var(--accent-soft); border-color: var(--accent-border);
   }
   .gpu-card-top { display: flex; justify-content: space-between; align-items: center; width: 100%; }
-  .gpu-id { font-size: 13px; font-weight: 800; color: var(--text); }
-  .gpu-vram { font-size: 10.5px; font-weight: 700; color: var(--cyan); padding: 1px 6px; border-radius: 5px; background: rgba(34,211,238,0.12); }
+  .gpu-id { font-size: 13px; font-weight: 600; color: var(--text); }
+  .gpu-vram { font-size: 10.5px; font-weight: 500; color: var(--muted); padding: 1px 6px; border-radius: 5px; background: var(--surface-2); }
+  .gpu-card.active .gpu-vram { color: #93c5fd; background: rgba(59,130,246,0.18); }
   .gpu-name { font-size: 11px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; width: 100%; }
-  .gpu-meta { display: flex; justify-content: space-between; width: 100%; font-size: 11px; margin-top: 3px; font-variant-numeric: tabular-nums; }
-  .gpu-hrs { color: var(--ok); font-weight: 700; }
+  .gpu-meta { display: flex; justify-content: space-between; width: 100%; font-size: 11px; margin-top: 4px; font-variant-numeric: tabular-nums; }
+  .gpu-hrs { color: var(--text-soft); font-weight: 600; }
   .gpu-rate { color: var(--muted); }
 
   .launch-row {
     display: flex; gap: 10px; align-items: center; flex-wrap: wrap;
-    padding-top: 12px; border-top: 1px solid var(--border);
+    padding-top: 13px; border-top: 1px solid var(--border);
   }
   input[type="text"], input[type="search"] {
     background: var(--bg); color: var(--text); border: 1px solid var(--border);
-    border-radius: 9px; padding: 7px 11px; font-size: 12.5px; font-family: inherit;
+    border-radius: 8px; padding: 6px 10px; font-size: 12.5px; font-family: inherit;
     outline: none; transition: border-color .15s;
   }
-  input[type="text"]:focus, input[type="search"]:focus { border-color: var(--cyan); }
+  input[type="text"]:focus, input[type="search"]:focus { border-color: var(--accent-border); }
 
-  /* Chips & Badges */
+  /* Subtle, Tasteful Chips & Badges */
   .chip {
-    display: inline-flex; align-items: center; gap: 4px;
-    padding: 2px 8px; border-radius: 6px; font-size: 10.5px; font-weight: 700;
-    background: rgba(118,185,0,0.14); color: var(--nv); border: 1px solid rgba(118,185,0,0.32);
+    display: inline-flex; align-items: center; gap: 5px;
+    padding: 2px 7px; border-radius: 6px; font-size: 10.5px; font-weight: 500;
+    background: var(--surface-2); color: var(--text-soft); border: 1px solid var(--border);
     white-space: nowrap;
   }
-  .chip.live { background: rgba(251,191,36,0.15); color: var(--warn); border-color: rgba(251,191,36,0.45); }
-  .chip.ok { background: rgba(52,211,153,0.13); color: var(--ok); border-color: rgba(52,211,153,0.35); }
-  .chip.err { background: rgba(248,113,113,0.14); color: var(--danger); border-color: rgba(248,113,113,0.42); }
-  .chip.up { background: rgba(167,139,250,0.15); color: var(--violet); border-color: rgba(167,139,250,0.38); }
-  .chip.dn { background: rgba(34,211,238,0.13); color: var(--cyan); border-color: rgba(34,211,238,0.35); }
+  .chip.live { background: rgba(234,179,8,0.12); color: #facc15; border-color: rgba(234,179,8,0.28); }
+  .chip.ok { background: rgba(34,197,94,0.10); color: #4ade80; border-color: rgba(34,197,94,0.24); }
+  .chip.err { background: rgba(239,68,68,0.10); color: #f87171; border-color: rgba(239,68,68,0.26); }
+  .chip.up { background: rgba(139,92,246,0.10); color: #c4b5fd; border-color: rgba(139,92,246,0.24); }
+  .chip.dn { background: rgba(59,130,246,0.10); color: #93c5fd; border-color: rgba(59,130,246,0.26); }
   .chip.muted { background: var(--surface-2); color: var(--muted); border-color: var(--border); }
 
-  /* Active VM Banner Cards */
-  .vm-list { display: flex; flex-direction: column; gap: 10px; }
+  /* Active VM Strip */
+  .vm-list { display: flex; flex-direction: column; gap: 8px; }
   .vm-card {
-    padding: 12px 14px; border-radius: 11px; background: var(--bg);
-    border: 1px solid rgba(251,191,36,0.35);
+    padding: 12px 14px; border-radius: 10px; background: var(--bg);
+    border: 1px solid var(--border-strong);
     display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap;
+    transition: border-color .15s ease;
   }
+  .vm-card:hover { border-color: rgba(234,179,8,0.38); }
   .vm-card-left { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
-  .vm-title { font-size: 13.5px; font-weight: 700; display: flex; align-items: center; gap: 8px; }
+  .vm-title { font-size: 13px; font-weight: 600; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 
   /* Master-Detail Sessions View */
-  .split { display: grid; grid-template-columns: 310px 1fr; gap: 16px; align-items: start; }
+  .split { display: grid; grid-template-columns: 300px 1fr; gap: 16px; align-items: start; }
   @media (max-width: 860px) { .split { grid-template-columns: 1fr; } }
-  .sess-list { display: flex; flex-direction: column; gap: 8px; }
+  .sess-list { display: flex; flex-direction: column; gap: 6px; }
   .sess-item {
-    padding: 12px 13px; border-radius: 11px; background: var(--bg);
-    border: 1px solid var(--border); cursor: pointer; transition: all .15s;
+    padding: 11px 12px; border-radius: 10px; background: var(--bg);
+    border: 1px solid var(--border); cursor: pointer; transition: all .15s ease;
   }
-  .sess-item:hover { border-color: var(--cyan); }
+  .sess-item:hover { border-color: var(--border-strong); background: var(--surface-2); }
   .sess-item.selected {
-    background: var(--surface-2); border-color: var(--cyan);
-    box-shadow: 0 0 0 1px rgba(34,211,238,0.28);
+    background: var(--surface-2); border-color: var(--accent-border);
   }
   .sess-row-top { display: flex; justify-content: space-between; align-items: center; gap: 6px; }
-  .sess-name { font-weight: 700; font-size: 13px; }
-  .sess-stats { display: flex; gap: 8px; flex-wrap: wrap; font-size: 11px; color: var(--muted); margin-top: 6px; font-variant-numeric: tabular-nums; }
-  .sess-last { font-size: 11.5px; color: var(--muted); margin-top: 5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .sess-name { font-weight: 600; font-size: 12.5px; color: var(--text); }
+  .sess-stats { display: flex; gap: 7px; flex-wrap: wrap; font-size: 11px; color: var(--muted); margin-top: 5px; font-variant-numeric: tabular-nums; }
+  .sess-last { font-size: 11.5px; color: var(--muted); margin-top: 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
   /* Filter Pills */
-  .filters { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+  .filters { display: flex; gap: 5px; flex-wrap: wrap; align-items: center; }
   .fpill {
-    padding: 4px 10px; border-radius: 999px; font-size: 11px; font-weight: 600;
-    background: var(--bg); border: 1px solid var(--border); color: var(--muted); cursor: pointer;
+    padding: 4px 10px; border-radius: 999px; font-size: 11px; font-weight: 500;
+    background: transparent; border: 1px solid var(--border); color: var(--muted); cursor: pointer;
   }
-  .fpill:hover { border-color: var(--cyan); color: var(--text); }
-  .fpill.active { background: rgba(34,211,238,0.16); border-color: var(--cyan); color: var(--cyan); }
+  .fpill:hover { border-color: var(--border-strong); color: var(--text); background: var(--surface-2); }
+  .fpill.active { background: var(--surface-2); border-color: var(--border-strong); color: var(--text); font-weight: 600; }
 
   /* Timeline Log Cards */
-  .log-list { display: flex; flex-direction: column; gap: 9px; max-height: 560px; overflow-y: auto; padding-right: 2px; }
+  .log-list { display: flex; flex-direction: column; gap: 8px; max-height: 560px; overflow-y: auto; padding-right: 2px; }
   .log-ev {
-    background: var(--bg); border: 1px solid var(--border); border-radius: 11px; padding: 11px 13px;
+    background: var(--bg); border: 1px solid var(--border); border-radius: 10px; padding: 11px 13px;
+    transition: border-color .15s ease;
   }
+  .log-ev:hover { border-color: var(--border-strong); }
   .log-ev-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; }
-  .log-ev-title { font-weight: 600; font-size: 12.5px; word-break: break-word; }
+  .log-ev-title { font-weight: 500; font-size: 12.5px; word-break: break-word; color: var(--text); }
   .log-ev-path {
-    margin-top: 5px; font-size: 11px; color: var(--muted); font-family: var(--mono);
+    margin-top: 6px; font-size: 11px; color: var(--muted); font-family: var(--mono);
     background: var(--surface); padding: 5px 8px; border-radius: 6px; border: 1px solid var(--border);
     word-break: break-all;
   }
   .log-pre {
     margin: 8px 0 0; padding: 9px 11px; border-radius: 8px; background: var(--surface);
     border: 1px solid var(--border); overflow-x: auto; max-height: 200px; overflow-y: auto;
-    white-space: pre-wrap; word-break: break-word; font-family: var(--mono); font-size: 11px; line-height: 1.45;
+    white-space: pre-wrap; word-break: break-word; font-family: var(--mono); font-size: 11px; line-height: 1.5; color: var(--text-soft);
   }
   .gpu-meter {
     display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 10px;
-    padding: 11px 13px; border-radius: 10px; background: var(--bg);
-    border: 1px solid rgba(118,185,0,0.38); margin-bottom: 12px;
+    padding: 12px 14px; border-radius: 10px; background: var(--bg);
+    border: 1px solid var(--border-strong); margin-bottom: 12px;
   }
   .qr-box {
     padding: 11px 13px; border-radius: 10px; background: var(--bg);
@@ -283,19 +353,19 @@
   }
 
   /* Compact Feed */
-  .feed { display: flex; flex-direction: column; gap: 7px; }
+  .feed { display: flex; flex-direction: column; gap: 6px; }
   .feed-item {
-    padding: 10px 12px; border-radius: 10px; background: var(--bg); border: 1px solid var(--border);
+    padding: 10px 12px; border-radius: 9px; background: var(--bg); border: 1px solid var(--border);
     display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; cursor: pointer;
-    transition: border-color .15s;
+    transition: border-color .15s ease, background .15s ease;
   }
-  .feed-item:hover { border-color: var(--cyan); }
-  .feed-title { font-weight: 600; font-size: 12.5px; word-break: break-word; }
+  .feed-item:hover { border-color: var(--border-strong); background: var(--surface-2); }
+  .feed-title { font-weight: 500; font-size: 12.5px; word-break: break-word; color: var(--text); }
   .feed-sub { font-size: 11px; color: var(--muted); margin-top: 2px; word-break: break-word; }
 
   .spark { width: 100%; height: 68px; display: block; }
   .empty { text-align: center; padding: 26px 12px; color: var(--muted); font-size: 12.5px; }
-  code { font-family: var(--mono); font-size: 11.5px; }
+  code { font-family: var(--mono); font-size: 11.5px; color: var(--text-soft); }
 </style>
 </head>
 <body>
@@ -305,9 +375,9 @@
   <header class="topbar">
     <div class="brand">
       <div class="logo-box">
-        <svg width="24" height="24" viewBox="0 0 24 24" fill="none">
-          <rect x="4" y="4" width="16" height="16" rx="3.5" stroke="#76b900" stroke-width="2"/>
-          <path d="M8 15L10.8 9.5L13.3 13.2L16.2 8.2" stroke="#22d3ee" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"/>
+        <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+          <rect x="4" y="4" width="16" height="16" rx="3"/>
+          <path d="M8 14.5L10.8 9.8L13.3 13L16 8.8"/>
         </svg>
       </div>
       <div>
@@ -319,9 +389,15 @@
       </div>
     </div>
     <div class="actions">
-      <label class="chk"><input type="checkbox" id="autoChk" checked> Auto 15s</label>
-      <button id="btnRefresh">Refresh</button>
+      <label class="chk" id="headerAutoWrap" style="display:none"><input type="checkbox" id="autoChk" checked> <span id="headerAutoLbl">Auto 15s</span></label>
+      <button id="btnRefresh" title="Refresh balance & sessions">
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><polyline points="21 3 21 9 15 9"/></svg>
+        Refresh
+      </button>
       <button id="btnStopAll" class="danger">Stop ALL VMs</button>
+      <button id="btnSettings" class="icon-btn" title="Dashboard & Colab CLI Settings" aria-label="Settings">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+      </button>
     </div>
   </header>
 
@@ -383,7 +459,7 @@
 
   <!-- TAB 1: OVERVIEW & LAUNCH -->
   <section class="panel active" id="panel-overview">
-    <div class="card" id="activeVmCard" style="display:none;border-color:rgba(251,191,36,0.42)">
+    <div class="card" id="activeVmCard" style="display:none">
       <div class="card-head">
         <h2>Running Cloud GPUs (Live Billing)</h2>
         <span class="hint">Stop finished VMs immediately to drop burn to <code>0.00 CU/hr</code></span>
@@ -509,6 +585,125 @@
   </section>
 
 </div>
+
+<!-- Settings Slide-Over Drawer -->
+<div class="drawer-backdrop" id="drawerBackdrop"></div>
+<aside class="drawer" id="settingsDrawer" role="dialog" aria-label="Settings">
+  <div class="drawer-head">
+    <div>
+      <h2 style="margin:0;font-size:15px;font-weight:800">Settings</h2>
+      <div class="hint">Dashboard UX &amp; <code>google-colab-cli</code> config</div>
+    </div>
+    <button id="btnCloseDrawer" class="sm">Close</button>
+  </div>
+  <div class="drawer-body">
+    <div class="set-group">
+      <div class="set-title">Dashboard &amp; Polling</div>
+      <div class="set-row">
+        <div class="set-row-info">
+          <span class="set-row-label">Auto-refresh interval</span>
+          <span class="set-row-sub">Background polling for CU balance &amp; VMs</span>
+        </div>
+        <select id="setPollSec">
+          <option value="0">Off (Manual)</option>
+          <option value="10">10s</option>
+          <option value="15">15s</option>
+          <option value="30">30s</option>
+          <option value="60">60s</option>
+        </select>
+      </div>
+      <div class="set-row">
+        <div class="set-row-info">
+          <span class="set-row-label">Show auto-refresh in header</span>
+          <span class="set-row-sub">Keep off for a cleaner top bar</span>
+        </div>
+        <label class="sw"><input type="checkbox" id="setShowHeaderAuto"><span class="sw-track"></span></label>
+      </div>
+      <div class="set-row">
+        <div class="set-row-info">
+          <span class="set-row-label">Smooth animations</span>
+          <span class="set-row-sub">Card transitions, tab motion &amp; live glow</span>
+        </div>
+        <label class="sw"><input type="checkbox" id="setAnims" checked><span class="sw-track"></span></label>
+      </div>
+      <div class="set-row">
+        <div class="set-row-info">
+          <span class="set-row-label">Hide directory <code>ls</code> polls</span>
+          <span class="set-row-sub">Default Sessions &amp; Logs view to runs + transfers</span>
+        </div>
+        <label class="sw"><input type="checkbox" id="setHideLs" checked><span class="sw-track"></span></label>
+      </div>
+    </div>
+
+    <div class="set-group">
+      <div class="set-title">Runtime Launcher Defaults</div>
+      <div class="set-row">
+        <div class="set-row-info">
+          <span class="set-row-label">Default accelerator</span>
+          <span class="set-row-sub">Pre-selected tier when dashboard opens</span>
+        </div>
+        <select id="setDefGpu">
+          <option value="T4">T4 (16 GB)</option>
+          <option value="L4">L4 (24 GB)</option>
+          <option value="G4">G4 Blackwell (96 GB)</option>
+          <option value="A100">A100 (80 GB)</option>
+          <option value="H100">H100 (80 GB)</option>
+          <option value="V5E1">TPU v5e-1</option>
+          <option value="V6E1">TPU v6e-1</option>
+          <option value="CPU">CPU</option>
+        </select>
+      </div>
+      <div class="set-row">
+        <div class="set-row-info">
+          <span class="set-row-label">Show Google TPU tiers</span>
+          <span class="set-row-sub">Display V5E1 &amp; V6E1 TPU cards in launcher</span>
+        </div>
+        <label class="sw"><input type="checkbox" id="setShowTpus"><span class="sw-track"></span></label>
+      </div>
+      <div class="set-row">
+        <div class="set-row-info">
+          <span class="set-row-label">Auto-Fallback by default</span>
+          <span class="set-row-sub">Cascade GPU tiers automatically on 503</span>
+        </div>
+        <label class="sw"><input type="checkbox" id="setDefFallback" checked><span class="sw-track"></span></label>
+      </div>
+      <div class="set-row">
+        <div class="set-row-info">
+          <span class="set-row-label">High-RAM by default</span>
+          <span class="set-row-sub">Request 51 GB+ RAM where supported</span>
+        </div>
+        <label class="sw"><input type="checkbox" id="setDefHighMem"><span class="sw-track"></span></label>
+      </div>
+    </div>
+
+    <div class="set-group">
+      <div class="set-title">Colab CLI (<code>settings.json</code>)</div>
+      <div class="set-row">
+        <div class="set-row-info">
+          <span class="set-row-label">Auto-check CLI updates</span>
+          <span class="set-row-sub" id="cliVerSub">google-colab-cli</span>
+        </div>
+        <label class="sw"><input type="checkbox" id="setCliUpdate" checked><span class="sw-track"></span></label>
+      </div>
+      <div class="set-row">
+        <div class="set-row-info">
+          <span class="set-row-label">Use Colab Public API</span>
+          <span class="set-row-sub" id="cliApiSub">Tunnel API vs Public API</span>
+        </div>
+        <label class="sw"><input type="checkbox" id="setCliPubApi"><span class="sw-track"></span></label>
+      </div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap">
+        <button id="btnCheckUpdate" class="sm">Check CLI Update</button>
+        <button id="btnClearHistory" class="sm danger">Clear Completed Logs</button>
+      </div>
+    </div>
+  </div>
+  <div class="drawer-foot">
+    <span class="hint" id="setSaveHint">Saved to <code>~/.config/colab-cli/</code></span>
+    <button id="btnSaveSettings" class="primary sm">Save Settings</button>
+  </div>
+</aside>
+
 <!-- INLINE_SCRIPT -->
 </body>
 </html>
