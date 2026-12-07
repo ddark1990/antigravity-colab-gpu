@@ -7,6 +7,8 @@ A native **Antigravity MCP App plugin** that brings your **Google AI Ultra / Pro
 ## Features
 - **Native Antigravity GUI (MCP App / SEP-1865):** Opens full-page from the **left sidebar (`Colab GPU`)**, from the **side pane `+` menu**, or inline when an agent calls `open_colab_dashboard`. Automatically adapts to Antigravity's light/dark theme tokens.
 - **Live Compute Unit Monitor:** Auto-polls `colab usage` and `colab sessions` every 15 seconds with a live burn-rate trend sparkline.
+- **Automatic Session Work History & Job Feed:** Auto-reads `~/.config/colab-cli/history/*.jsonl` so you immediately see **both active and completed sessions** (GPU tier, duration, estimated compute units burned, script runs, uploads/downloads) plus a live chronological activity feed.
+- **Click-to-Inspect Session Logs & Live GPU Probe:** Click any session or job to inspect full ANSI-cleaned stdout/stderr output and Python code — or click **GPU** on any running VM to run a live `nvidia-smi` + `ps` probe (VRAM used/total, GPU utilization %, temperature, active processes).
 - **Estimated Hours Remaining by NVIDIA Tier:** Instantly shows how many hours your balance buys across **T4 (16 GB)**, **L4 (24 GB)**, **G4 RTX PRO 6000 Blackwell (96 GB)**, **A100 (80 GB)**, and **H100 (80 GB)**.
 - **1-Click VM Launch & Kill Switch:** Spin up a named GPU/CPU VM (with optional High-RAM), open its attached Colab web view, stop individual sessions, or hit **Stop ALL VMs** so idle runtimes never drain compute units.
 - **Bundled Agent Skill (`skills/colab-gpu/SKILL.md`):** Teaches your Antigravity agents to check balance via `colab_usage_summary` and tear down sessions cleanly.
