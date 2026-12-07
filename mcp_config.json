@@ -1,0 +1,14 @@
+{
+  "mcpServers": {
+    "colab_gpu": {
+      "command": "uv",
+      "args": [
+        "run",
+        "--with",
+        "fastmcp>=2.0.0",
+        "python",
+        "${PLUGIN_ROOT}/server/colab_gpu_mcp.py"
+      ]
+    }
+  }
+}

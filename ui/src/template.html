@@ -1,0 +1,267 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Colab GPU — Antigravity Dashboard</title>
+<style>
+  :root {
+    --bg: var(--color-background-primary, #0b0e14);
+    --surface: var(--color-background-secondary, #131822);
+    --surface-alt: var(--color-background-tertiary, #1a2130);
+    --text: var(--color-text-primary, #e6edf7);
+    --muted: var(--color-text-secondary, #8d9bb0);
+    --border: var(--color-border-primary, rgba(148, 163, 184, 0.18));
+    --ok: var(--color-text-success, #34d399);
+    --warn: var(--color-text-warning, #fbbf24);
+    --danger: var(--color-text-danger, #f87171);
+    --nvidia: #76b900;
+    --cyan: #22d3ee;
+    --font: var(--font-sans, system-ui, -apple-system, Segoe UI, sans-serif);
+  }
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0; padding: 0;
+    background: var(--bg); color: var(--text);
+    font-family: var(--font);
+    -webkit-font-smoothing: antialiased;
+  }
+  .app { max-width: 1120px; margin: 0 auto; padding: 18px 20px 28px; }
+  .header {
+    display: flex; justify-content: space-between; align-items: center;
+    gap: 14px; flex-wrap: wrap; margin-bottom: 18px;
+    padding-bottom: 14px; border-bottom: 1px solid var(--border);
+  }
+  .brand { display: flex; align-items: center; gap: 12px; }
+  .logo {
+    width: 38px; height: 38px; border-radius: 10px; flex-shrink: 0;
+    background: linear-gradient(135deg, rgba(118,185,0,0.20), rgba(34,211,238,0.18));
+    border: 1px solid rgba(118,185,0,0.45);
+    display: grid; place-items: center;
+  }
+  .title { font-size: 18px; font-weight: 700; letter-spacing: -0.02em; margin: 0; display: flex; align-items: center; gap: 8px; }
+  .badge-ultra {
+    font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.06em;
+    padding: 2px 7px; border-radius: 999px;
+    background: linear-gradient(90deg, rgba(118,185,0,0.22), rgba(34,211,238,0.22));
+    border: 1px solid rgba(34,211,238,0.35); color: var(--cyan);
+  }
+  .sub { font-size: 12px; color: var(--muted); margin-top: 3px; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; background: var(--ok); }
+  .dot.burn { background: var(--warn); box-shadow: 0 0 8px var(--warn); animation: pulse 1.6s infinite; }
+  .dot.err { background: var(--danger); }
+  @keyframes pulse { 0%,100% { opacity: 1; } 50% { opacity: .45; } }
+
+  .toolbar { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  button {
+    font-family: inherit; font-size: 12px; font-weight: 600;
+    padding: 7px 12px; border-radius: 8px; cursor: pointer;
+    border: 1px solid var(--border); background: var(--surface); color: var(--text);
+    transition: border-color .15s, transform .1s, background .15s;
+  }
+  button:hover:not(:disabled) { border-color: var(--cyan); background: var(--surface-alt); }
+  button:active:not(:disabled) { transform: translateY(1px); }
+  button:disabled { opacity: .5; cursor: not-allowed; }
+  button.primary {
+    background: linear-gradient(135deg, #15803d, #0e7490);
+    border-color: rgba(118,185,0,0.55); color: #fff;
+  }
+  button.primary:hover:not(:disabled) { filter: brightness(1.1); }
+  button.danger {
+    background: rgba(239, 68, 68, 0.14); border-color: rgba(239, 68, 68, 0.45); color: var(--danger);
+  }
+  button.danger:hover:not(:disabled) { background: rgba(239, 68, 68, 0.24); }
+
+  .banner {
+    display: none; padding: 11px 14px; border-radius: 10px; margin-bottom: 14px;
+    font-size: 13px; border: 1px solid var(--border); background: var(--surface);
+  }
+  .banner.show { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
+  .banner.err { border-color: rgba(248,113,113,.45); background: rgba(248,113,113,.09); color: var(--danger); }
+  .banner.ok { border-color: rgba(52,211,153,.4); background: rgba(52,211,153,.09); color: var(--ok); }
+
+  .kpi-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(195px, 1fr)); gap: 12px; margin-bottom: 16px; }
+  .kpi {
+    background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 14px 16px;
+    position: relative; overflow: hidden;
+  }
+  .kpi::after {
+    content: ""; position: absolute; inset: 0 0 auto 0; height: 2px;
+    background: linear-gradient(90deg, var(--nvidia), var(--cyan)); opacity: .65;
+  }
+  .kpi-label { font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); font-weight: 600; }
+  .kpi-val { font-size: 26px; font-weight: 800; letter-spacing: -0.02em; margin-top: 6px; font-variant-numeric: tabular-nums; }
+  .kpi-sub { font-size: 11.5px; color: var(--muted); margin-top: 4px; }
+  .c-ok { color: var(--ok); } .c-warn { color: var(--warn); } .c-cyan { color: var(--cyan); } .c-nv { color: var(--nvidia); }
+
+  .grid-2 { display: grid; grid-template-columns: 1.15fr 1fr; gap: 14px; margin-bottom: 14px; }
+  @media (max-width: 780px) { .grid-2 { grid-template-columns: 1fr; } }
+
+  .card {
+    background: var(--surface); border: 1px solid var(--border);
+    border-radius: 12px; padding: 15px 16px; margin-bottom: 14px;
+  }
+  .card-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 12px; }
+  .card h2 { margin: 0; font-size: 14px; font-weight: 700; letter-spacing: -0.01em; }
+  .card-hint { font-size: 11.5px; color: var(--muted); }
+
+  .launch-bar { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  input[type="text"] {
+    background: var(--bg); color: var(--text); border: 1px solid var(--border);
+    border-radius: 8px; padding: 7px 10px; font-size: 12.5px; font-family: inherit; width: 150px;
+  }
+  .gpu-pills { display: flex; gap: 6px; flex-wrap: wrap; }
+  .gpu-pill {
+    padding: 5px 10px; border-radius: 999px; font-size: 11.5px; font-weight: 700;
+    background: var(--bg); border: 1px solid var(--border); color: var(--muted); cursor: pointer;
+  }
+  .gpu-pill.active {
+    background: rgba(118,185,0,0.16); border-color: var(--nvidia); color: var(--text);
+  }
+  .chk { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; color: var(--muted); cursor: pointer; }
+
+  .tier-row { margin-bottom: 11px; }
+  .tier-row:last-child { margin-bottom: 0; }
+  .tier-top { display: flex; justify-content: space-between; font-size: 12.5px; margin-bottom: 4px; gap: 8px; }
+  .tier-meta { color: var(--muted); font-size: 11.5px; }
+  .bar-track { height: 7px; border-radius: 999px; background: var(--bg); overflow: hidden; border: 1px solid var(--border); }
+  .bar-fill { height: 100%; border-radius: 999px; background: linear-gradient(90deg, var(--nvidia), var(--cyan)); transition: width .35s ease; }
+
+  table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+  th, td { text-align: left; padding: 9px 8px; border-bottom: 1px solid var(--border); vertical-align: middle; }
+  th { font-size: 11px; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); font-weight: 600; }
+  tr:last-child td { border-bottom: none; }
+  .chip {
+    display: inline-block; padding: 2px 8px; border-radius: 6px; font-size: 11px; font-weight: 700;
+    background: rgba(118,185,0,0.15); color: var(--nvidia); border: 1px solid rgba(118,185,0,0.35);
+  }
+  .empty { text-align: center; padding: 20px 10px; color: var(--muted); font-size: 12.5px; }
+  .spark { width: 100%; height: 64px; display: block; }
+  .note-box {
+    font-size: 11.5px; color: var(--muted); line-height: 1.5;
+    padding: 10px 12px; border-radius: 8px; background: var(--bg); border: 1px solid var(--border);
+  }
+  code { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 11.5px; }
+</style>
+</head>
+<body>
+<div class="app">
+  <div class="header">
+    <div class="brand">
+      <div class="logo">
+        <svg width="22" height="22" viewBox="0 0 24 24" fill="none">
+          <rect x="4" y="4" width="16" height="16" rx="3" stroke="#76b900" stroke-width="2"/>
+          <path d="M8 14.5L10.8 9.5L13.2 13L16 8.5" stroke="#22d3ee" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+        </svg>
+      </div>
+      <div>
+        <h1 class="title">Colab NVIDIA GPU <span class="badge-ultra">Google AI Ultra / Pro</span></h1>
+        <div class="sub">
+          <span class="dot" id="statusDot"></span>
+          <span id="statusText">Connecting to Colab CLI...</span>
+          <span>&bull;</span>
+          <span>Separate pool from Gemini / Antigravity quota</span>
+        </div>
+      </div>
+    </div>
+    <div class="toolbar">
+      <label class="chk"><input type="checkbox" id="autoChk" checked> Auto 15s</label>
+      <button id="btnRefresh">Refresh</button>
+      <button id="btnStopAll" class="danger">Stop ALL VMs</button>
+    </div>
+  </div>
+
+  <div class="banner" id="banner"><span id="bannerMsg"></span><button id="bannerClose" style="padding:3px 8px">Dismiss</button></div>
+
+  <div class="kpi-grid">
+    <div class="kpi">
+      <div class="kpi-label">Compute Units Balance</div>
+      <div class="kpi-val c-cyan" id="kpiBal">--</div>
+      <div class="kpi-sub">Monthly grant w/ 90-day rollover</div>
+    </div>
+    <div class="kpi">
+      <div class="kpi-label">Live Burn Rate</div>
+      <div class="kpi-val c-ok" id="kpiRate">--</div>
+      <div class="kpi-sub" id="kpiRateSub">0.00 CU/hr when idle</div>
+    </div>
+    <div class="kpi">
+      <div class="kpi-label">Active Cloud GPUs</div>
+      <div class="kpi-val" id="kpiActive">--</div>
+      <div class="kpi-sub">Assigned Colab runtimes</div>
+    </div>
+    <div class="kpi">
+      <div class="kpi-label">Runway at Current Rate</div>
+      <div class="kpi-val c-nv" id="kpiRunway">--</div>
+      <div class="kpi-sub" id="kpiRunwaySub">Based on live burn</div>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="card-head">
+      <h2>Quick-Launch Cloud GPU Runtime</h2>
+      <span class="card-hint">Spins up a live VM via <code>google-colab-cli</code></span>
+    </div>
+    <div class="launch-bar">
+      <input type="text" id="sessName" value="gpu-worker" placeholder="session name" aria-label="Session name">
+      <div class="gpu-pills" id="gpuPills"></div>
+      <label class="chk"><input type="checkbox" id="highMemChk"> High-RAM</label>
+      <button id="btnLaunch" class="primary">Launch VM</button>
+    </div>
+  </div>
+
+  <div class="grid-2">
+    <div class="card" style="margin-bottom:0">
+      <div class="card-head">
+        <h2>Active Colab Sessions</h2>
+        <span class="card-hint" id="sessHint">Zero idle burn when empty</span>
+      </div>
+      <table>
+        <thead><tr><th>Session</th><th>GPU</th><th>Action</th></tr></thead>
+        <tbody id="sessBody"><tr><td colspan="3" class="empty">Loading sessions...</td></tr></tbody>
+      </table>
+    </div>
+
+    <div class="card" style="margin-bottom:0">
+      <div class="card-head">
+        <h2>Hours Remaining by NVIDIA Tier</h2>
+        <span class="card-hint">Estimated from current CU balance</span>
+      </div>
+      <div id="tierList"></div>
+    </div>
+  </div>
+
+  <div class="grid-2" style="margin-top:14px">
+    <div class="card" style="margin-bottom:0">
+      <div class="card-head">
+        <h2>Live Burn Rate Trend</h2>
+        <span class="card-hint" id="sparkHint">Sampling every 15s</span>
+      </div>
+      <svg class="spark" id="sparkSvg" viewBox="0 0 400 64" preserveAspectRatio="none"></svg>
+    </div>
+
+    <div class="card" style="margin-bottom:0">
+      <div class="card-head">
+        <h2>Quick Reference</h2>
+        <span class="card-hint">CLI &amp; safety</span>
+      </div>
+      <div class="note-box">
+        <b>Tip:</b> Always stop finished VMs — compute units burn as long as a GPU runtime stays assigned, even when idle.<br>
+        <b>CLI:</b> <code>colab usage</code> &bull; <code>colab new -s job --gpu G4</code> &bull; <code>colab exec -s job -f script.py</code> &bull; <code>colab stop -s job</code>
+      </div>
+    </div>
+  </div>
+
+  <div class="card" id="timingsCard" style="display:none; margin-top:14px">
+    <div class="card-head">
+      <h2>Recorded GPU Job Timings</h2>
+      <span class="card-hint">From <code>COLAB_TIMINGS_DIRS</code></span>
+    </div>
+    <table>
+      <thead><tr><th>Job</th><th>Updated</th><th>Total</th><th>Breakdown</th></tr></thead>
+      <tbody id="timingsBody"></tbody>
+    </table>
+  </div>
+</div>
+<!-- INLINE_SCRIPT -->
+</body>
+</html>

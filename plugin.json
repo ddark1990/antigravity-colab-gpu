@@ -1,0 +1,4 @@
+{
+  "name": "colab-gpu",
+  "description": "Live Google Colab NVIDIA GPU dashboard, compute-unit monitor, and one-click VM control inside Antigravity (MCP App + skill)."
+}
