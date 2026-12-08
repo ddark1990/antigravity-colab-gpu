@@ -1,23 +1,39 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
   <defs>
-    <linearGradient id="bg" x1="8" y1="6" x2="56" y2="58" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#0f172a"/>
-      <stop offset="100%" stop-color="#111827"/>
+    <linearGradient id="tile" x1="8" y1="6" x2="56" y2="58" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#1c212e"/>
+      <stop offset="100%" stop-color="#0f1219"/>
     </linearGradient>
-    <linearGradient id="chip" x1="16" y1="16" x2="48" y2="48" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#76b900"/>
-      <stop offset="55%" stop-color="#22d3ee"/>
-      <stop offset="100%" stop-color="#f59e0b"/>
+    <linearGradient id="arcWarm" x1="16" y1="20" x2="40" y2="44" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#fbbf24"/>
+      <stop offset="100%" stop-color="#ea580c"/>
+    </linearGradient>
+    <linearGradient id="arcCool" x1="26" y1="20" x2="48" y2="44" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#60a5fa"/>
+      <stop offset="100%" stop-color="#2563eb"/>
     </linearGradient>
   </defs>
-  <rect x="4" y="4" width="56" height="56" rx="14" fill="url(#bg)" stroke="#334155" stroke-width="2"/>
-  <g stroke="#64748b" stroke-width="2.2" stroke-linecap="round">
-    <line x1="22" y1="10" x2="22" y2="16"/><line x1="32" y1="10" x2="32" y2="16"/><line x1="42" y1="10" x2="42" y2="16"/>
-    <line x1="22" y1="48" x2="22" y2="54"/><line x1="32" y1="48" x2="32" y2="54"/><line x1="42" y1="48" x2="42" y2="54"/>
-    <line x1="10" y1="22" x2="16" y2="22"/><line x1="10" y1="32" x2="16" y2="32"/><line x1="10" y1="42" x2="16" y2="42"/>
-    <line x1="48" y1="22" x2="54" y2="22"/><line x1="48" y1="32" x2="54" y2="32"/><line x1="48" y1="42" x2="54" y2="42"/>
+
+  <!-- Subtle chip pins (10% outer margin preserved) -->
+  <g stroke="#64748b" stroke-width="2.2" stroke-linecap="round" opacity="0.75">
+    <line x1="25" y1="6.5" x2="25" y2="11"/>
+    <line x1="39" y1="6.5" x2="39" y2="11"/>
+    <line x1="25" y1="53" x2="25" y2="57.5"/>
+    <line x1="39" y1="53" x2="39" y2="57.5"/>
+    <line x1="6.5" y1="25" x2="11" y2="25"/>
+    <line x1="6.5" y1="39" x2="11" y2="39"/>
+    <line x1="53" y1="25" x2="57.5" y2="25"/>
+    <line x1="53" y1="39" x2="57.5" y2="39"/>
   </g>
-  <rect x="16" y="16" width="32" height="32" rx="7" fill="#0b1220" stroke="url(#chip)" stroke-width="2.6"/>
-  <path d="M23 36 L29 25 L34 33 L41 22" stroke="url(#chip)" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
-  <circle cx="41" cy="22" r="2.6" fill="#76b900"/>
+
+  <!-- Rounded GPU silicon die -->
+  <rect x="10.5" y="10.5" width="43" height="43" rx="11.5" fill="url(#tile)" stroke="#334155" stroke-width="1.6"/>
+
+  <!-- Inner subtle die bezel -->
+  <rect x="14.5" y="14.5" width="35" height="35" rx="8" stroke="#ffffff" stroke-opacity="0.06" stroke-width="1"/>
+
+  <!-- Interlocking Colab-inspired dual compute loops -->
+  <path d="M29.5 23.5 A8.5 8.5 0 1 0 29.5 40.5" stroke="url(#arcWarm)" stroke-width="4.2" stroke-linecap="round"/>
+  <path d="M34.5 40.5 A8.5 8.5 0 1 0 34.5 23.5" stroke="url(#arcCool)" stroke-width="4.2" stroke-linecap="round"/>
+  <circle cx="32" cy="32" r="2.7" fill="#eef0f4"/>
 </svg>

@@ -1,4 +1,18 @@
 {
   "name": "colab-gpu",
-  "description": "Live Google Colab NVIDIA GPU dashboard, compute-unit monitor, and one-click VM control inside Antigravity (MCP App + skill)."
+  "displayName": "Colab GPU",
+  "version": "1.0.0",
+  "description": "Native Antigravity MCP App dashboard & control panel for Google Colab NVIDIA GPUs and TPUs — monitor compute units, launch cloud runtimes with auto-fallback, run Python/scripts, browse & download VM files, and inspect logs.",
+  "logo": "assets/logo.svg",
+  "suggestedPrompts": [
+    "Open the Colab GPU dashboard and check my remaining compute units",
+    "Check my active Colab GPU sessions and live burn rate",
+    "Help me offload a heavy Python GPU workload to Google Colab and download the results"
+  ],
+  "author": {
+    "name": "ddark1990",
+    "url": "https://github.com/ddark1990"
+  },
+  "homepage": "https://github.com/ddark1990/antigravity-colab-gpu",
+  "repository": "https://github.com/ddark1990/antigravity-colab-gpu"
 }

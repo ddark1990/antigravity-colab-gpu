@@ -1084,7 +1084,6 @@ async function launchVm() {
   const name = ($('sessName') as HTMLInputElement).value.trim() || 'gpu-worker';
   const highMem = ($('highMemChk') as HTMLInputElement).checked;
   const fallback = ($('fallbackChk') as HTMLInputElement).checked;
-  const action = ($('launchAction') as HTMLSelectElement).value || 'workspace';
   setBusy(true);
   showBanner(`Provisioning '${name}' on ${selectedGpu}${fallback ? ' (auto-fallback enabled)' : ''}...`, 'ok');
   try {
@@ -1096,15 +1095,8 @@ async function launchVm() {
     if (sc?.snapshot) renderSnapshot(sc.snapshot);
     showBanner(sc?.message || 'Done', sc?.ok ? 'ok' : 'err');
     if (sc?.ok) {
-      if (action === 'web') {
-        openSessionWeb(name);
-      } else {
-        switchTab('sessions');
-        await selectSession(name, true, false, 'run');
-        if (action === 'torch') {
-          runQuickSnippet(QUICK_RUN_PRESETS.torch);
-        }
-      }
+      switchTab('sessions');
+      await selectSession(name, true, false, 'run');
     }
   } catch (e) {
     showBanner(`Launch error: ${String(e)}`, 'err');
