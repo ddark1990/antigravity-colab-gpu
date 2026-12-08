@@ -449,7 +449,7 @@
         </span>
       </div>
       <div class="kpi-val c-cyan" id="kpiBal">--</div>
-      <div class="kpi-sub">Monthly grant · 90-day rollover</div>
+      <div class="kpi-sub" id="kpiBalSub">Monthly grant · 90-day rollover</div>
     </div>
     <div class="kpi">
       <div class="kpi-top">
@@ -511,6 +511,17 @@
             <span class="hint">Estimated hours your current CU balance covers per tier</span>
           </div>
           <div class="gpu-grid" id="gpuGrid"></div>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <h2>90-Day Rollover &amp; Expiry Tracker</h2>
+            <div style="display:flex;gap:6px;align-items:center">
+              <button class="ghost sm" id="btnEditGrants">Configure Grants</button>
+            </div>
+          </div>
+          <div id="rolloverList" class="feed"></div>
+          <div class="hint" id="rolloverNote" style="margin-top:8px">FIFO estimate (oldest CUs burn first). Google's CLI API only reports total balance — log exact grant dates in Settings for exact countdowns.</div>
         </div>
 
         <div class="card" style="margin-bottom:0">
@@ -674,6 +685,39 @@
         </div>
         <label class="sw"><input type="checkbox" id="setHideLs" checked><span class="sw-track"></span></label>
       </div>
+    </div>
+
+    <div class="set-group">
+      <div class="set-title">90-Day Rollover &amp; Expiry Tracker</div>
+      <div class="set-row">
+        <div class="set-row-info">
+          <span class="set-row-label">Monthly grant (CUs)</span>
+          <span class="set-row-sub">AI Ultra: 400 · Pro+: 500 · Pro: 100</span>
+        </div>
+        <input type="number" id="setMonthlyCu" min="0" max="100000" step="10" style="width:92px" value="400">
+      </div>
+      <div class="set-row">
+        <div class="set-row-info">
+          <span class="set-row-label">Monthly renewal day</span>
+          <span class="set-row-sub">Day of month (1&ndash;28) new grant arrives</span>
+        </div>
+        <input type="number" id="setRenewalDay" min="1" max="28" step="1" style="width:72px" value="1">
+      </div>
+      <div class="set-row" style="flex-direction:column;align-items:stretch;gap:8px">
+        <div class="set-row-info">
+          <span class="set-row-label">Exact CU Grants / Top-ups (Optional)</span>
+          <span class="set-row-sub">Overrides the monthly estimate with exact 90-day expiry dates</span>
+        </div>
+        <div style="display:flex;gap:6px;flex-wrap:wrap">
+          <input type="date" id="grantDate" style="flex:1;min-width:120px">
+          <input type="number" id="grantAmt" placeholder="CUs" min="1" step="1" style="width:76px">
+          <input type="text" id="grantLbl" placeholder="Label (e.g. Top-up)" style="flex:1;min-width:110px">
+          <button id="btnAddGrant" class="sm" type="button">+ Add</button>
+        </div>
+        <div id="setGrantsList" class="feed"></div>
+      </div>
+    </div>
+
     <div class="set-group">
       <div class="set-title">Display &amp; Downloads</div>
       <div class="set-row">

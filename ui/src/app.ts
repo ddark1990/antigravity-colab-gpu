@@ -4,6 +4,34 @@ import {
   applyHostStyleVariables,
 } from '@modelcontextprotocol/ext-apps';
 
+interface CuGrant {
+  date: string;
+  amount: number;
+  label: string;
+}
+
+interface RolloverBucket {
+  label: string;
+  granted: string;
+  expires: string;
+  days_left: number;
+  granted_cu: number;
+  remaining_cu: number;
+  status: 'urgent' | 'soon' | 'ok';
+}
+
+interface RolloverSummary {
+  mode: 'custom' | 'estimated';
+  monthly_grant_cu: number;
+  renewal_day: number;
+  expiring_soon_cu: number;
+  next_expiry_date: string;
+  next_expiry_days: number | null;
+  next_expiry_cu: number;
+  untracked_cu: number;
+  buckets: RolloverBucket[];
+}
+
 interface UiSettings {
   auto_refresh_sec: number;
   show_auto_refresh_in_header: boolean;
@@ -11,6 +39,9 @@ interface UiSettings {
   hide_ls_by_default: boolean;
   animations: boolean;
   download_dir?: string;
+  monthly_grant_cu?: number;
+  renewal_day?: number;
+  cu_grants?: CuGrant[];
 }
 
 interface DownloadedFile {
@@ -126,6 +157,7 @@ interface Snapshot {
     active_assignments: number;
     raw: string;
   };
+  rollover?: RolloverSummary;
   sessions: SessionItem[];
   work_sessions: WorkSession[];
   recent_activity: ActivityItem[];
@@ -147,7 +179,11 @@ let uiSettings: UiSettings = {
   show_tpus: false,
   hide_ls_by_default: true,
   animations: true,
+  monthly_grant_cu: 400,
+  renewal_day: 1,
+  cu_grants: [],
 };
+let draftGrants: CuGrant[] = [];
 let activeTab = 'overview';
 let selectedSession: string | null = null;
 let selectedSessionActive = false;
@@ -248,6 +284,76 @@ function renderGpuGrid(snap: Snapshot) {
     `;
     grid.appendChild(card);
   }
+}
+
+function renderRollover(snap: Snapshot) {
+  const wrap = $('rolloverList');
+  const note = $('rolloverNote');
+  const r = snap.rollover;
+  wrap.innerHTML = '';
+  if (!r || (!r.buckets.length && !r.untracked_cu)) {
+    wrap.innerHTML = `<div class="empty">Configure your monthly renewal day or add CU grants in Settings to track 90-day expiries.</div>`;
+    return;
+  }
+  for (const b of r.buckets) {
+    const div = document.createElement('div');
+    div.className = 'feed-item';
+    div.style.cursor = 'default';
+    const cls = b.remaining_cu <= 0 ? 'chip muted' : (b.status === 'urgent' ? 'chip err' : (b.status === 'soon' ? 'chip warn' : 'chip ok'));
+    const lbl = b.remaining_cu <= 0 ? 'USED' : `${b.days_left}d left`;
+    div.innerHTML = `
+      <div style="min-width:0;flex:1">
+        <div class="feed-title">${esc(b.label)} <span class="hint" style="font-weight:400">· Granted ${esc(b.granted)}</span></div>
+        <div class="feed-sub">${b.remaining_cu.toFixed(1)} / ${b.granted_cu.toFixed(0)} CU remaining · Expires <b>${esc(b.expires)}</b></div>
+      </div>
+      <div style="text-align:right;flex-shrink:0">
+        <span class="${cls}">${esc(lbl)}</span>
+      </div>
+    `;
+    wrap.appendChild(div);
+  }
+  if (r.untracked_cu > 0) {
+    const div = document.createElement('div');
+    div.className = 'feed-item';
+    div.onclick = () => openSettingsDrawer();
+    div.innerHTML = `
+      <div style="min-width:0;flex:1">
+        <div class="feed-title">Additional / Top-up Balance</div>
+        <div class="feed-sub">${r.untracked_cu.toFixed(2)} CU above tracked grants · Click to log purchase dates</div>
+      </div>
+      <div style="text-align:right;flex-shrink:0"><span class="chip muted">UNTRACKED</span></div>
+    `;
+    wrap.appendChild(div);
+  }
+  note.textContent = r.mode === 'custom'
+    ? 'Tracking your saved CU grant dates (FIFO — oldest units burn first).'
+    : `Estimated from ${r.monthly_grant_cu} CU/mo on day ${r.renewal_day} (Google CLI API only exposes total balance; add exact grants in Settings).`;
+}
+
+function renderDraftGrants() {
+  const list = $('setGrantsList');
+  list.innerHTML = '';
+  if (!draftGrants.length) {
+    list.innerHTML = `<div class="hint">No custom grants saved — using monthly renewal estimate above.</div>`;
+    return;
+  }
+  draftGrants.forEach((g, idx) => {
+    const row = document.createElement('div');
+    row.className = 'feed-item';
+    row.style.cursor = 'default';
+    row.innerHTML = `
+      <div style="min-width:0;flex:1">
+        <div class="feed-title">${esc(g.label)} · ${g.amount} CU</div>
+        <div class="feed-sub">Granted ${esc(g.date)} (expires +90d)</div>
+      </div>
+      <button class="sm danger" type="button">Remove</button>
+    `;
+    (row.lastElementChild as HTMLButtonElement).onclick = () => {
+      draftGrants.splice(idx, 1);
+      renderDraftGrants();
+    };
+    list.appendChild(row);
+  });
 }
 
 function renderSparkline(history: HistoryPoint[]) {
@@ -814,6 +920,10 @@ function applyUiSettings(s: UiSettings, cli?: CliSettings) {
   ($('setHideLs') as HTMLInputElement).checked = !!uiSettings.hide_ls_by_default;
   ($('setShowTpus') as HTMLInputElement).checked = !!uiSettings.show_tpus;
   ($('setDownloadDir') as HTMLInputElement).value = uiSettings.download_dir || '';
+  ($('setMonthlyCu') as HTMLInputElement).value = String(uiSettings.monthly_grant_cu ?? 400);
+  ($('setRenewalDay') as HTMLInputElement).value = String(uiSettings.renewal_day ?? 1);
+  draftGrants = Array.isArray(uiSettings.cu_grants) ? uiSettings.cu_grants.map((g) => ({ ...g })) : [];
+  renderDraftGrants();
 
   if (cli) {
     ($('setCliUpdate') as HTMLInputElement).checked = !!cli.enable_update_check;
@@ -847,6 +957,9 @@ async function saveSettings() {
     hide_ls_by_default: ($('setHideLs') as HTMLInputElement).checked,
     show_tpus: ($('setShowTpus') as HTMLInputElement).checked,
     download_dir: ($('setDownloadDir') as HTMLInputElement).value.trim() || undefined,
+    monthly_grant_cu: Number(($('setMonthlyCu') as HTMLInputElement).value) || 0,
+    renewal_day: Number(($('setRenewalDay') as HTMLInputElement).value) || 1,
+    cu_grants: draftGrants,
   };
   const nextCli = {
     enable_update_check: ($('setCliUpdate') as HTMLInputElement).checked,
@@ -941,6 +1054,15 @@ function renderSnapshot(snap: Snapshot) {
   }
 
   $('kpiBal').textContent = bal !== null && bal !== undefined ? `${bal.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} CU` : '--';
+  const balSub = $('kpiBalSub');
+  if (snap.rollover && snap.rollover.next_expiry_days !== null && snap.rollover.next_expiry_cu > 0) {
+    const tag = snap.rollover.mode === 'estimated' ? 'Est. next expiry' : 'Next expiry';
+    balSub.textContent = `${tag}: ${snap.rollover.next_expiry_cu.toFixed(0)} CU in ${snap.rollover.next_expiry_days}d (${snap.rollover.next_expiry_date})`;
+    balSub.style.color = snap.rollover.next_expiry_days <= 14 ? 'var(--warn)' : '';
+  } else {
+    balSub.textContent = 'Monthly grant · 90-day rollover';
+    balSub.style.color = '';
+  }
   const rateEl = $('kpiRate');
   rateEl.textContent = `${rate.toFixed(2)} / hr`;
   rateEl.className = `kpi-val ${rate > 0 ? 'c-warn' : 'c-ok'}`;
@@ -965,6 +1087,7 @@ function renderSnapshot(snap: Snapshot) {
 
   renderActiveVmBanner(rows);
   renderGpuGrid(snap);
+  renderRollover(snap);
   renderSparkline(snap.history || []);
   renderOverviewLists(rows, snap.recent_activity || []);
   renderSessionsList(rows);
@@ -1139,6 +1262,20 @@ $('btnSettings').onclick = () => openSettingsDrawer();
 $('btnCloseDrawer').onclick = () => closeSettingsDrawer();
 $('drawerBackdrop').onclick = () => closeSettingsDrawer();
 $('btnSaveSettings').onclick = () => saveSettings();
+$('btnEditGrants').onclick = () => openSettingsDrawer();
+$('btnAddGrant').onclick = () => {
+  const date = ($('grantDate') as HTMLInputElement).value.trim();
+  const amount = Number(($('grantAmt') as HTMLInputElement).value);
+  const label = ($('grantLbl') as HTMLInputElement).value.trim() || 'CU Grant';
+  if (!date || !amount || amount <= 0) {
+    showBanner('Enter a valid grant date and CU amount', 'err');
+    return;
+  }
+  draftGrants.push({ date, amount, label });
+  ($('grantAmt') as HTMLInputElement).value = '';
+  ($('grantLbl') as HTMLInputElement).value = '';
+  renderDraftGrants();
+};
 $('btnCheckUpdate').onclick = () => checkCliUpdate();
 $('btnClearHistory').onclick = () => clearHistory('');
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeSettingsDrawer(); });

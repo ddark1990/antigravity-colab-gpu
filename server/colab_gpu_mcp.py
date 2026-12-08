@@ -18,7 +18,7 @@ import re
 import shutil
 import subprocess
 import time
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -53,6 +53,9 @@ DEFAULT_UI_SETTINGS: dict[str, Any] = {
     "hide_ls_by_default": True,
     "animations": True,
     "download_dir": str(Path.home() / "Downloads" / "colab-gpu"),
+    "monthly_grant_cu": 400.0,
+    "renewal_day": 1,
+    "cu_grants": [],
 }
 SESSION_NAME_RE = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$")
 ANSI_RE = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
@@ -120,6 +123,37 @@ def _save_ui_settings(patch: dict[str, Any]) -> dict[str, Any]:
     for bk in ("show_auto_refresh_in_header", "show_tpus", "hide_ls_by_default", "animations"):
         if bk in patch:
             cfg[bk] = bool(patch[bk])
+    if "monthly_grant_cu" in patch:
+        try:
+            mg = float(patch["monthly_grant_cu"])
+            cfg["monthly_grant_cu"] = max(0.0, min(100000.0, round(mg, 2)))
+        except Exception:
+            pass
+    if "renewal_day" in patch:
+        try:
+            rd = int(patch["renewal_day"])
+            cfg["renewal_day"] = max(1, min(28, rd))
+        except Exception:
+            pass
+    if "cu_grants" in patch and isinstance(patch["cu_grants"], list):
+        clean_grants: list[dict[str, Any]] = []
+        for g in patch["cu_grants"][:24]:
+            if not isinstance(g, dict):
+                continue
+            dt_s = str(g.get("date", "")).strip()
+            try:
+                datetime.strptime(dt_s, "%Y-%m-%d")
+                amt = float(g.get("amount", 0))
+                if amt > 0:
+                    clean_grants.append({
+                        "date": dt_s,
+                        "amount": round(amt, 2),
+                        "label": str(g.get("label") or "CU Grant").strip()[:48],
+                    })
+            except Exception:
+                continue
+        clean_grants.sort(key=lambda x: x["date"])
+        cfg["cu_grants"] = clean_grants
     fp = _colab_config_dir() / "antigravity-ui.json"
     fp.parent.mkdir(parents=True, exist_ok=True)
     fp.write_text(json.dumps(cfg, indent=2), encoding="utf-8")
@@ -656,6 +690,93 @@ def _scan_optional_timings() -> list[dict[str, Any]]:
     return rows[-20:]
 
 
+def _compute_rollover_buckets(balance: float | None, ui_cfg: dict[str, Any]) -> dict[str, Any]:
+    """Compute FIFO 90-day Compute Unit rollover buckets from custom grants or monthly renewal estimate.
+    Google Colab consumes oldest grants first (FIFO), so remaining live balance lives in the newest grants first.
+    """
+    today = datetime.now().date()
+    raw_grants = ui_cfg.get("cu_grants") or []
+    monthly_cu = float(ui_cfg.get("monthly_grant_cu") or 400.0)
+    renewal_day = max(1, min(28, int(ui_cfg.get("renewal_day") or 1)))
+    mode = "custom" if raw_grants else "estimated"
+
+    grants: list[dict[str, Any]] = []
+    if raw_grants:
+        for g in raw_grants:
+            try:
+                gd = datetime.strptime(str(g["date"]), "%Y-%m-%d").date()
+                amt = float(g["amount"])
+                exp = gd + timedelta(days=90)
+                if amt > 0 and exp >= today:
+                    grants.append({
+                        "label": str(g.get("label") or "CU Grant"),
+                        "grant_date": gd,
+                        "expires_date": exp,
+                        "granted_cu": amt,
+                    })
+            except Exception:
+                continue
+    elif monthly_cu > 0:
+        # Build the 3 active monthly renewal grants within the 90-day window
+        y, m = today.year, today.month
+        if today.day < renewal_day:
+            m -= 1
+            if m == 0:
+                m, y = 12, y - 1
+        for k in range(3):
+            cy, cm = y, m - k
+            while cm <= 0:
+                cm += 12
+                cy -= 1
+            gd = datetime(cy, cm, renewal_day).date()
+            exp = gd + timedelta(days=90)
+            if exp >= today:
+                grants.append({
+                    "label": f"{gd.strftime('%b')} Monthly Grant",
+                    "grant_date": gd,
+                    "expires_date": exp,
+                    "granted_cu": monthly_cu,
+                })
+
+    # Sort newest -> oldest to allocate live remaining balance (FIFO burns oldest first)
+    grants.sort(key=lambda x: x["grant_date"], reverse=True)
+    rem_pool = float(balance) if balance is not None else 0.0
+    buckets: list[dict[str, Any]] = []
+    for g in grants:
+        alloc = min(g["granted_cu"], max(0.0, rem_pool))
+        rem_pool = max(0.0, rem_pool - alloc)
+        days_left = (g["expires_date"] - today).days
+        status = "urgent" if days_left <= 7 else ("soon" if days_left <= 14 else "ok")
+        buckets.append({
+            "label": g["label"],
+            "granted": g["grant_date"].strftime("%b %d, %Y"),
+            "expires": g["expires_date"].strftime("%b %d, %Y"),
+            "days_left": days_left,
+            "granted_cu": round(g["granted_cu"], 2),
+            "remaining_cu": round(alloc, 2),
+            "status": status,
+        })
+
+    # Order oldest (expiring soonest) -> newest for display
+    buckets.reverse()
+    untracked_cu = round(rem_pool, 2) if (balance is not None and rem_pool > 0.05) else 0.0
+    active_buckets = [b for b in buckets if b["remaining_cu"] > 0.01]
+    next_exp = active_buckets[0] if active_buckets else None
+    expiring_soon_cu = round(sum(b["remaining_cu"] for b in active_buckets if b["days_left"] <= 14), 2)
+
+    return {
+        "mode": mode,
+        "monthly_grant_cu": monthly_cu,
+        "renewal_day": renewal_day,
+        "expiring_soon_cu": expiring_soon_cu,
+        "next_expiry_date": next_exp["expires"] if next_exp else "",
+        "next_expiry_days": next_exp["days_left"] if next_exp else None,
+        "next_expiry_cu": next_exp["remaining_cu"] if next_exp else 0.0,
+        "untracked_cu": untracked_cu,
+        "buckets": buckets,
+    }
+
+
 def _collect_snapshot() -> dict[str, Any]:
     cli_ok = _find_colab_exe() is not None
     if not cli_ok:
@@ -707,11 +828,13 @@ def _collect_snapshot() -> dict[str, Any]:
     if not authenticated:
         err = "Not signed in to Google Colab CLI. Run `colab whoami` in a terminal to complete one-time OAuth."
 
+    ui_cfg = _load_ui_settings()
     return {
         "cli_installed": True,
         "authenticated": authenticated,
         "updated": now_label,
         "usage": usage,
+        "rollover": _compute_rollover_buckets(usage["balance"], ui_cfg),
         "sessions": sessions,
         "sessions_raw": s_raw,
         "work_sessions": work_sessions,
@@ -719,7 +842,7 @@ def _collect_snapshot() -> dict[str, Any]:
         "gpu_tiers": GPU_TIERS,
         "history": list(_BURN_HISTORY),
         "timings": _scan_optional_timings(),
-        "ui_settings": _load_ui_settings(),
+        "ui_settings": ui_cfg,
         "cli_settings": _load_cli_settings(),
         "error": err,
     }
