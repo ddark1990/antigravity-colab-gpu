@@ -366,6 +366,25 @@
   .spark { width: 100%; height: 68px; display: block; }
   .empty { text-align: center; padding: 26px 12px; color: var(--muted); font-size: 12.5px; }
   code { font-family: var(--mono); font-size: 11.5px; color: var(--text-soft); }
+  .field-grid { display: grid; grid-template-columns: 1fr 1.3fr; gap: 10px; margin-bottom: 11px; }
+  @media (max-width: 560px) { .field-grid { grid-template-columns: 1fr; } }
+  .field { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+  .field-lbl { font-size: 11px; font-weight: 500; color: var(--muted); }
+  textarea {
+    width: 100%; background: var(--bg); color: var(--text); border: 1px solid var(--border);
+    border-radius: 8px; padding: 9px 11px; font-family: var(--mono); font-size: 11.5px;
+    line-height: 1.5; resize: vertical; outline: none;
+  }
+  textarea:focus { border-color: var(--accent-border); }
+  .subtabs { display: inline-flex; gap: 2px; padding: 3px; border-radius: 9px; background: var(--bg); border: 1px solid var(--border); margin-bottom: 12px; }
+  .subtab { padding: 5px 11px; border-radius: 6px; font-size: 11.5px; font-weight: 500; border: 1px solid transparent; background: transparent; color: var(--muted); cursor: pointer; }
+  .subtab.active { background: var(--surface-2); color: var(--text); border-color: var(--border-strong); }
+  .saved-box { padding: 11px 13px; border-radius: 10px; background: var(--bg); border: 1px solid var(--border); margin-bottom: 12px; }
+  .saved-row { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 6px 0; border-top: 1px solid var(--border); font-size: 12px; }
+  .saved-row:first-of-type { border-top: none; padding-top: 2px; }
+  .file-row { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 8px 10px; border-radius: 8px; background: var(--bg); border: 1px solid var(--border); font-size: 12px; }
+  .file-row:hover { border-color: var(--border-strong); }
+  .sw input:disabled + .sw-track { opacity: .4; cursor: not-allowed; }
 </style>
 </head>
 <body>
@@ -472,14 +491,30 @@
         <div class="card">
           <div class="card-head">
             <h2>Launch a Cloud GPU Runtime</h2>
-            <span class="hint">Select a tier — hours calculated from your live balance</span>
+            <span class="hint">Step 1: Pick hardware &bull; Step 2: Name session &amp; choose startup action</span>
           </div>
           <div class="gpu-grid" id="gpuGrid"></div>
-          <div class="launch-row">
-            <input type="text" id="sessName" value="gpu-worker" placeholder="session name" style="width:155px">
-            <label class="chk"><input type="checkbox" id="highMemChk"> High-RAM</label>
-            <label class="chk" title="Cascade down to the next available NVIDIA GPU if requested tier is congested (503)"><input type="checkbox" id="fallbackChk" checked> Auto-Fallback</label>
-            <button id="btnLaunch" class="primary" style="margin-left:auto">Launch VM</button>
+          <div style="padding-top:12px;border-top:1px solid var(--border)">
+            <div class="field-grid">
+              <label class="field">
+                <span class="field-lbl">Session Name</span>
+                <input type="text" id="sessName" value="gpu-worker" placeholder="e.g. blender-bake or llm-test" style="width:100%">
+              </label>
+              <label class="field">
+                <span class="field-lbl">After Launch</span>
+                <select id="launchAction" style="width:100%;padding:6px 9px">
+                  <option value="workspace">Open Workspace (Run Python / Files / Agents)</option>
+                  <option value="web">Open Colab Web Notebook in Browser</option>
+                  <option value="torch">Verify PyTorch + NVIDIA CUDA</option>
+                  <option value="blender">Install Headless Blender 5.2 (OptiX / CUDA)</option>
+                </select>
+              </label>
+            </div>
+            <div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap">
+              <label class="chk" title="Request 51 GB+ RAM where supported"><input type="checkbox" id="highMemChk"> High-RAM</label>
+              <label class="chk" title="Automatically cascade down to the next available NVIDIA GPU if requested tier returns 503"><input type="checkbox" id="fallbackChk" checked> Auto-Fallback</label>
+              <button id="btnLaunch" class="primary" style="margin-left:auto">Launch Cloud GPU</button>
+            </div>
           </div>
         </div>
 
@@ -533,33 +568,80 @@
         </div>
 
         <div id="inspGpuBox" style="display:none"></div>
+        <div id="inspSavedFiles" class="saved-box" style="display:none"></div>
 
-        <div id="inspQuickRun" class="qr-box" style="display:none">
-          <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px;align-items:center">
-            <span class="hint" style="font-weight:700">Quick-Run:</span>
-            <button class="sm qr-btn" data-preset="smi">nvidia-smi</button>
-            <button class="sm qr-btn" data-preset="sys">Disk &amp; RAM</button>
-            <button class="sm qr-btn" data-preset="torch">PyTorch CUDA</button>
-            <button class="sm qr-btn" data-preset="files">List /content</button>
-          </div>
-          <div style="display:flex;gap:6px">
-            <input type="text" id="qrInput" style="flex:1" placeholder="Run Python on active VM (e.g. import torch; print(torch.cuda.get_device_name(0)))">
-            <button id="btnQrRun" class="primary sm">Run</button>
-          </div>
-          <pre id="qrOut" class="log-pre" style="display:none"></pre>
+        <!-- Workspace Subtabs (shown when a session is LIVE) -->
+        <div id="inspSubtabs" class="subtabs" style="display:none">
+          <button class="subtab active" data-st="logs">Logs &amp; History</button>
+          <button class="subtab" data-st="run">Run Code &amp; Scripts</button>
+          <button class="subtab" data-st="files">VM Files (/content)</button>
         </div>
 
-        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:10px">
-          <div class="filters" id="logFilters">
-            <button class="fpill active" data-filter="work">Work (Runs &amp; Files)</button>
-            <button class="fpill" data-filter="execution">Runs Only</button>
-            <button class="fpill" data-filter="transfers">Uploads &amp; Downloads</button>
-            <button class="fpill" data-filter="errors">Errors</button>
-            <button class="fpill" data-filter="all">All Events (incl. ls)</button>
+        <!-- Subtab A: Logs & History -->
+        <div id="st-logs">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:10px">
+            <div class="filters" id="logFilters">
+              <button class="fpill active" data-filter="work">Work (Runs &amp; Files)</button>
+              <button class="fpill" data-filter="execution">Runs Only</button>
+              <button class="fpill" data-filter="transfers">Uploads &amp; Downloads</button>
+              <button class="fpill" data-filter="errors">Errors</button>
+              <button class="fpill" data-filter="all">All Events (incl. ls)</button>
+            </div>
+          </div>
+          <div class="log-list" id="inspLogs"><div class="empty">Select any session on the left to inspect its logs and downloaded files.</div></div>
+        </div>
+
+        <!-- Subtab B: Run Code & Local Scripts (Live VM) -->
+        <div id="st-run" style="display:none">
+          <div class="qr-box">
+            <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px;align-items:center">
+              <span class="field-lbl" style="margin-right:2px">1-Click Presets:</span>
+              <button class="sm qr-btn" data-preset="smi">nvidia-smi</button>
+              <button class="sm qr-btn" data-preset="sys">Disk &amp; RAM</button>
+              <button class="sm qr-btn" data-preset="torch">PyTorch CUDA</button>
+              <button class="sm qr-btn" data-preset="blender">Install Blender 5.2</button>
+            </div>
+            <label class="field" style="margin-bottom:8px">
+              <span class="field-lbl">Python Snippet to Run on Colab GPU</span>
+              <textarea id="qrInput" rows="4" placeholder="import torch&#10;print('GPU:', torch.cuda.get_device_name(0))"></textarea>
+            </label>
+            <div style="display:flex;justify-content:flex-end;margin-bottom:12px">
+              <button id="btnQrRun" class="primary sm">Run Python on GPU</button>
+            </div>
+            <div style="padding-top:10px;border-top:1px solid var(--border)">
+              <span class="field-lbl" style="display:block;margin-bottom:5px">Or Run a Local <code>.py</code> Script File From Your PC</span>
+              <div style="display:flex;gap:6px">
+                <input type="text" id="localScriptPath" style="flex:1" placeholder="e.g. C:\path\to\my_script.py">
+                <button id="btnRunLocalScript" class="sm">Run Local File</button>
+              </div>
+            </div>
+            <pre id="qrOut" class="log-pre" style="display:none"></pre>
           </div>
         </div>
 
-        <div class="log-list" id="inspLogs"><div class="empty">Select any session on the left to inspect its logs.</div></div>
+        <!-- Subtab C: Live VM File Browser (/content) -->
+        <div id="st-files" style="display:none">
+          <div class="qr-box">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:10px">
+              <div style="display:flex;align-items:center;gap:6px">
+                <span class="field-lbl">Remote Folder:</span>
+                <code id="vmFilesPath">/content</code>
+              </div>
+              <div style="display:flex;gap:6px">
+                <button id="btnVmUp" class="sm">Up</button>
+                <button id="btnVmRefresh" class="sm">Refresh</button>
+              </div>
+            </div>
+            <div style="margin-bottom:10px">
+              <span class="field-lbl" style="display:block;margin-bottom:4px">Upload a Local File From Your PC Into This VM Folder</span>
+              <div style="display:flex;gap:6px">
+                <input type="text" id="uploadLocalPath" style="flex:1" placeholder="Full path on your PC (e.g. C:\Users\...\data.zip)">
+                <button id="btnVmUpload" class="sm">Upload to VM</button>
+              </div>
+            </div>
+            <div id="vmFilesList" class="feed"><div class="empty">Click Refresh to list files on this VM.</div></div>
+          </div>
+        </div>
       </div>
     </div>
   </section>
@@ -632,6 +714,13 @@
           <span class="set-row-sub">Default Sessions &amp; Logs view to runs + transfers</span>
         </div>
         <label class="sw"><input type="checkbox" id="setHideLs" checked><span class="sw-track"></span></label>
+      </div>
+      <div class="set-row" style="flex-direction:column;align-items:stretch;gap:6px">
+        <div class="set-row-info">
+          <span class="set-row-label">Default Download Folder</span>
+          <span class="set-row-sub">Where 1-click VM downloads are saved on your PC</span>
+        </div>
+        <input type="text" id="setDownloadDir" style="width:100%" placeholder="~/Downloads/colab-gpu">
       </div>
     </div>
 

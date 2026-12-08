@@ -54,6 +54,7 @@ DEFAULT_UI_SETTINGS: dict[str, Any] = {
     "show_tpus": False,
     "hide_ls_by_default": True,
     "animations": True,
+    "download_dir": str(Path.home() / "Downloads" / "colab-gpu"),
 }
 SESSION_NAME_RE = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$")
 ANSI_RE = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
@@ -118,6 +119,8 @@ def _save_ui_settings(patch: dict[str, Any]) -> dict[str, Any]:
             pass
     if "default_gpu" in patch and str(patch["default_gpu"]).upper() in ALLOWED_GPUS:
         cfg["default_gpu"] = str(patch["default_gpu"]).upper()
+    if "download_dir" in patch and str(patch["download_dir"]).strip():
+        cfg["download_dir"] = str(patch["download_dir"]).strip()
     for bk in ("show_auto_refresh_in_header", "default_fallback", "default_high_mem", "show_tpus", "hide_ls_by_default", "animations"):
         if bk in patch:
             cfg[bk] = bool(patch[bk])
@@ -461,6 +464,7 @@ def _scan_cli_history(active_names: set[str]) -> tuple[list[dict[str, Any]], lis
         download_count = 0
         last_job = ""
         last_status = "ok"
+        downloaded_map: dict[str, dict[str, Any]] = {}
 
         for idx, ev in enumerate(events):
             etype = ev.get("event_type", "")
@@ -501,10 +505,23 @@ def _scan_cli_history(active_names: set[str]) -> tuple[list[dict[str, Any]], lis
                 })
             elif etype == "file_operation":
                 kind, title, detail = _describe_file_op(ev)
+                local_p = str(ev.get("local") or "")
+                remote_p = str(ev.get("remote") or ev.get("path") or "")
+                local_exists = bool(local_p and Path(local_p).exists())
                 if kind == "upload":
                     upload_count += 1
                 elif kind == "download":
                     download_count += 1
+                    if local_p:
+                        lp = Path(local_p)
+                        downloaded_map[local_p] = {
+                            "name": lp.name,
+                            "local_path": local_p,
+                            "remote_path": remote_p,
+                            "exists": local_exists,
+                            "size_fmt": _fmt_bytes(lp.stat().st_size) if lp.is_file() else "",
+                            "time": _fmt_local_time(dt),
+                        }
                 if kind != "ls":
                     last_job = title
                     recent_events.append({
@@ -516,6 +533,8 @@ def _scan_cli_history(active_names: set[str]) -> tuple[list[dict[str, Any]], lis
                         "status": "ok",
                         "title": title,
                         "detail": detail,
+                        "local_path": local_p,
+                        "local_exists": local_exists,
                         "event_index": idx,
                     })
 
@@ -543,6 +562,7 @@ def _scan_cli_history(active_names: set[str]) -> tuple[list[dict[str, Any]], lis
             "event_count": len(events),
             "last_job": last_job or ("Active VM" if is_active else "Session closed"),
             "last_status": "running" if is_active else last_status,
+            "downloaded_files": list(downloaded_map.values())[-12:][::-1],
             "sort_ts": (last_dt.timestamp() if last_dt else fp.stat().st_mtime),
         })
 
@@ -587,9 +607,14 @@ def _read_session_log_events(name: str, limit: int = 50) -> dict[str, Any]:
             item["title"] = f"Session terminated ({ev.get('reason', 'stopped')})"
         elif etype == "file_operation":
             kind, title, detail = _describe_file_op(ev)
+            local_p = str(ev.get("local") or "")
+            remote_p = str(ev.get("remote") or ev.get("path") or "")
             item["type"] = kind
             item["title"] = title
             item["detail"] = detail
+            item["local_path"] = local_p
+            item["remote_path"] = remote_p
+            item["local_exists"] = bool(local_p and Path(local_p).exists())
         elif etype == "execution":
             code = str(ev.get("code") or "")
             st, headline, full_out = _extract_exec_summary(ev)
@@ -1047,6 +1072,180 @@ def colab_clear_history(session: str = "") -> CallToolResult:
         content=[TextContent(type="text", text=msg)],
         structuredContent={"ok": True, "removed": removed, "message": msg, "snapshot": snap},
     )
+
+
+@mcp.tool(name="colab_list_files", meta=APP_ONLY_META)
+def colab_list_files(name: str, path: str = "/content") -> CallToolResult:
+    """App-only file browser: list files and folders on an active Colab VM."""
+    clean = name.strip()
+    if not SESSION_NAME_RE.match(clean):
+        return CallToolResult(
+            content=[TextContent(type="text", text="Invalid session name")],
+            structuredContent={"ok": False, "message": "Invalid session name", "entries": []},
+        )
+    target = (path or "/content").strip()
+    if not target.startswith("/"):
+        target = "/content/" + target
+    exe = _find_colab_exe()
+    if not exe:
+        return CallToolResult(
+            content=[TextContent(type="text", text="colab CLI missing")],
+            structuredContent={"ok": False, "message": "google-colab-cli not installed", "entries": []},
+        )
+    list_code = (
+        f"# Browse VM files: {target}\n"
+        "import json, os\n"
+        f"p = {target!r}\n"
+        "rows = []\n"
+        "if os.path.isdir(p):\n"
+        "    for e in sorted(os.scandir(p), key=lambda x: (not x.is_dir(), x.name.lower()))[:100]:\n"
+        "        try:\n"
+        "            st = e.stat()\n"
+        "            rows.append({'name': e.name, 'path': e.path, 'is_dir': e.is_dir(), 'size': 0 if e.is_dir() else st.st_size})\n"
+        "        except Exception:\n"
+        "            pass\n"
+        "print('__VM_FILES__' + json.dumps({'path': p, 'exists': os.path.isdir(p), 'entries': rows}))\n"
+    )
+    try:
+        r = subprocess.run([exe, "exec", "-s", clean, "--timeout", "20"], input=list_code, capture_output=True, text=True, timeout=25)
+        out = r.stdout + "\n" + r.stderr
+        for line in out.splitlines():
+            if "__VM_FILES__" in line:
+                payload = json.loads(line.split("__VM_FILES__", 1)[1])
+                for ent in payload.get("entries", []):
+                    ent["size_fmt"] = "" if ent.get("is_dir") else _fmt_bytes(ent.get("size"))
+                return CallToolResult(
+                    content=[TextContent(type="text", text=f"{len(payload.get('entries', []))} items")],
+                    structuredContent={"ok": True, "session": clean, **payload},
+                )
+        return CallToolResult(
+            content=[TextContent(type="text", text=out.strip()[:200])],
+            structuredContent={"ok": False, "session": clean, "path": target, "message": out.strip()[:240] or "Failed to list files", "entries": []},
+        )
+    except Exception as exc:
+        return CallToolResult(
+            content=[TextContent(type="text", text=str(exc))],
+            structuredContent={"ok": False, "session": clean, "path": target, "message": str(exc), "entries": []},
+        )
+
+
+@mcp.tool(name="colab_download_file", meta=APP_ONLY_META)
+def colab_download_file(name: str, remote_path: str, local_dir: str = "") -> CallToolResult:
+    """App-only action: download a file from an active Colab VM onto the user's PC."""
+    clean = name.strip()
+    rpath = remote_path.strip()
+    if not SESSION_NAME_RE.match(clean) or not rpath:
+        return CallToolResult(
+            content=[TextContent(type="text", text="Invalid arguments")],
+            structuredContent={"ok": False, "message": "Provide a valid session name and remote path."},
+        )
+    base_dir = Path(local_dir.strip()) if local_dir.strip() else Path(_load_ui_settings()["download_dir"]) / clean
+    base_dir.mkdir(parents=True, exist_ok=True)
+    fname = re.split(r"[/\\]", rpath.rstrip("/\\"))[-1] or "download.bin"
+    dest = base_dir / fname
+    rc, out = _run_colab("download", "-s", clean, rpath, str(dest), timeout=180)
+    snap = _collect_snapshot()
+    size_fmt = _fmt_bytes(dest.stat().st_size) if (rc == 0 and dest.is_file()) else ""
+    msg = f"Saved to {dest} ({size_fmt})" if rc == 0 else (out or "Download failed")
+    return CallToolResult(
+        content=[TextContent(type="text", text=msg)],
+        structuredContent={
+            "ok": rc == 0,
+            "local_path": str(dest) if rc == 0 else "",
+            "size_fmt": size_fmt,
+            "message": msg,
+            "snapshot": snap,
+        },
+    )
+
+
+@mcp.tool(name="colab_upload_file", meta=APP_ONLY_META)
+def colab_upload_file(name: str, local_path: str, remote_dir: str = "/content") -> CallToolResult:
+    """App-only action: upload a local file from the user's PC onto an active Colab VM."""
+    clean = name.strip()
+    lp = Path(local_path.strip().strip('"'))
+    if not SESSION_NAME_RE.match(clean):
+        return CallToolResult(
+            content=[TextContent(type="text", text="Invalid session name")],
+            structuredContent={"ok": False, "message": "Invalid session name"},
+        )
+    if not lp.is_file():
+        return CallToolResult(
+            content=[TextContent(type="text", text=f"File not found: {lp}")],
+            structuredContent={"ok": False, "message": f"Local file not found: {lp}"},
+        )
+    rdir = (remote_dir or "/content").strip().rstrip("/") or "/content"
+    rpath = f"{rdir}/{lp.name}"
+    rc, out = _run_colab("upload", "-s", clean, str(lp), rpath, timeout=180)
+    snap = _collect_snapshot()
+    msg = f"Uploaded {lp.name} → {rpath}" if rc == 0 else (out or "Upload failed")
+    return CallToolResult(
+        content=[TextContent(type="text", text=msg)],
+        structuredContent={"ok": rc == 0, "remote_path": rpath, "message": msg, "snapshot": snap},
+    )
+
+
+@mcp.tool(name="colab_run_local_script", meta=APP_ONLY_META)
+def colab_run_local_script(name: str, local_path: str) -> CallToolResult:
+    """App-only action: execute a local .py script file directly on an active Colab VM."""
+    clean = name.strip()
+    lp = Path(local_path.strip().strip('"'))
+    if not SESSION_NAME_RE.match(clean):
+        return CallToolResult(
+            content=[TextContent(type="text", text="Invalid session name")],
+            structuredContent={"ok": False, "message": "Invalid session name"},
+        )
+    if not lp.is_file():
+        return CallToolResult(
+            content=[TextContent(type="text", text=f"Script not found: {lp}")],
+            structuredContent={"ok": False, "message": f"Local script not found: {lp}"},
+        )
+    rc, out = _run_colab("exec", "-s", clean, "--timeout", "180", "-f", str(lp), timeout=190)
+    snap = _collect_snapshot()
+    clean_out = _strip_ansi(out)
+    return CallToolResult(
+        content=[TextContent(type="text", text=clean_out[:800] or ("Done" if rc == 0 else "Failed"))],
+        structuredContent={"ok": rc == 0, "output": clean_out[:12000], "message": f"Ran {lp.name}", "snapshot": snap},
+    )
+
+
+@mcp.tool(name="colab_open_local", meta=APP_ONLY_META)
+def colab_open_local(path: str) -> CallToolResult:
+    """App-only helper: reveal a downloaded local file or folder in the OS file explorer."""
+    p = Path(path.strip().strip('"'))
+    if not p.exists():
+        # Fall back to parent folder if file was moved/cleaned
+        if p.parent.is_dir():
+            p = p.parent
+        else:
+            return CallToolResult(
+                content=[TextContent(type="text", text=f"Path not found: {p}")],
+                structuredContent={"ok": False, "message": f"Path not found on disk: {p}"},
+            )
+    try:
+        if os.name == "nt":
+            if p.is_file():
+                subprocess.Popen(["explorer", "/select,", str(p)])
+            else:
+                subprocess.Popen(["explorer", str(p)])
+        elif shutil.which("open"):
+            subprocess.Popen(["open", "-R", str(p)] if p.is_file() else ["open", str(p)])
+        elif shutil.which("xdg-open"):
+            subprocess.Popen(["xdg-open", str(p.parent if p.is_file() else p)])
+        else:
+            return CallToolResult(
+                content=[TextContent(type="text", text=str(p))],
+                structuredContent={"ok": False, "message": f"No OS file manager available; path is {p}"},
+            )
+        return CallToolResult(
+            content=[TextContent(type="text", text=f"Opened {p}")],
+            structuredContent={"ok": True, "message": f"Opened {p.name} in file explorer"},
+        )
+    except Exception as exc:
+        return CallToolResult(
+            content=[TextContent(type="text", text=str(exc))],
+            structuredContent={"ok": False, "message": str(exc)},
+        )
 
 
 if __name__ == "__main__":

@@ -13,6 +13,24 @@ interface UiSettings {
   show_tpus: boolean;
   hide_ls_by_default: boolean;
   animations: boolean;
+  download_dir?: string;
+}
+
+interface DownloadedFile {
+  name: string;
+  local_path: string;
+  remote_path: string;
+  exists: boolean;
+  size_fmt: string;
+  time: string;
+}
+
+interface VmFileEntry {
+  name: string;
+  path: string;
+  is_dir: boolean;
+  size: number;
+  size_fmt: string;
 }
 
 interface CliSettings {
@@ -62,6 +80,7 @@ interface WorkSession {
   event_count: number;
   last_job: string;
   last_status: string;
+  downloaded_files?: DownloadedFile[];
 }
 
 interface ActivityItem {
@@ -73,6 +92,8 @@ interface ActivityItem {
   status: string;
   title: string;
   detail: string;
+  local_path?: string;
+  local_exists?: boolean;
   event_index: number;
 }
 
@@ -83,6 +104,9 @@ interface LogEvent {
   status: string;
   title: string;
   detail: string;
+  local_path?: string;
+  remote_path?: string;
+  local_exists?: boolean;
   code: string;
   output: string;
 }
@@ -133,7 +157,10 @@ let uiSettings: UiSettings = {
 };
 let activeTab = 'overview';
 let selectedSession: string | null = null;
+let selectedSessionActive = false;
 let selectedSessionEvents: LogEvent[] = [];
+let activeSubtab = 'logs';
+let vmFilesPath = '/content';
 let logFilter = 'work';
 let feedFilter = 'all';
 let feedQuery = '';
@@ -449,18 +476,238 @@ function renderFilteredLogs() {
       ${ev.output ? `<pre class="log-pre">${esc(ev.output)}</pre>` : ''}
       ${ev.code ? `<details style="margin-top:7px"><summary style="cursor:pointer;font-size:11px;color:var(--accent);font-weight:500">Inspect Python script</summary><pre class="log-pre">${esc(ev.code)}</pre></details>` : ''}
     `;
+
+    if ((ev.type === 'download' || ev.type === 'upload') && ev.local_path) {
+      const bar = document.createElement('div');
+      bar.style.cssText = 'display:flex;gap:6px;margin-top:7px;flex-wrap:wrap';
+      if (ev.local_exists) {
+        const bOpen = document.createElement('button');
+        bOpen.className = 'sm';
+        bOpen.textContent = 'Open Folder on PC';
+        bOpen.onclick = () => openLocalPath(ev.local_path!);
+        bar.appendChild(bOpen);
+      }
+      const bCopy = document.createElement('button');
+      bCopy.className = 'sm';
+      bCopy.textContent = 'Copy Local Path';
+      bCopy.onclick = () => copyText(ev.local_path!, 'Copied local path');
+      bar.appendChild(bCopy);
+      card.appendChild(bar);
+    }
+
     wrap.appendChild(card);
   }
 }
 
-async function selectSession(name: string, isActive: boolean, autoProbeGpu = false) {
+function switchSubtab(st: string) {
+  activeSubtab = st;
+  document.querySelectorAll('#inspSubtabs .subtab').forEach((b) => {
+    b.classList.toggle('active', (b as HTMLElement).dataset.st === st);
+  });
+  $('st-logs').style.display = st === 'logs' ? 'block' : 'none';
+  $('st-run').style.display = st === 'run' ? 'block' : 'none';
+  $('st-files').style.display = st === 'files' ? 'block' : 'none';
+  if (st === 'files' && selectedSession && selectedSessionActive) {
+    loadVmFiles(selectedSession, vmFilesPath);
+  }
+}
+
+function renderSavedFilesStrip(ws: WorkSession | undefined) {
+  const box = $('inspSavedFiles');
+  const files = ws?.downloaded_files || [];
+  if (files.length === 0) {
+    box.style.display = 'none';
+    box.innerHTML = '';
+    return;
+  }
+  box.style.display = 'block';
+  box.innerHTML = `
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px">
+      <span class="field-lbl" style="color:var(--text);font-weight:600">Saved on Your PC (${files.length} file${files.length === 1 ? '' : 's'})</span>
+      <span class="hint">Downloaded from this session</span>
+    </div>
+  `;
+  for (const f of files) {
+    const row = document.createElement('div');
+    row.className = 'saved-row';
+    row.innerHTML = `
+      <div style="min-width:0;flex:1">
+        <div style="font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(f.name)} ${f.size_fmt ? `<span class="hint">(${esc(f.size_fmt)})</span>` : ''}</div>
+        <div class="hint" style="font-family:var(--mono);font-size:10.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis" title="${esc(f.local_path)}">${esc(f.local_path)}</div>
+      </div>
+      <div style="display:flex;gap:5px;flex-shrink:0"></div>
+    `;
+    const acts = row.lastElementChild as HTMLElement;
+    if (f.exists) {
+      const bOpen = document.createElement('button');
+      bOpen.className = 'sm';
+      bOpen.textContent = 'Open Folder';
+      bOpen.onclick = () => openLocalPath(f.local_path);
+      acts.appendChild(bOpen);
+    }
+    const bCopy = document.createElement('button');
+    bCopy.className = 'sm';
+    bCopy.textContent = 'Copy Path';
+    bCopy.onclick = () => copyText(f.local_path, 'Copied path');
+    acts.appendChild(bCopy);
+    box.appendChild(row);
+  }
+}
+
+async function openLocalPath(path: string) {
+  if (isDemo) { showBanner(`Demo mode — would open ${path}`, 'ok'); return; }
+  try {
+    const res = await app.callServerTool({ name: 'colab_open_local', arguments: { path } });
+    const sc = res?.structuredContent as { ok?: boolean; message?: string } | undefined;
+    showBanner(sc?.message || 'Opened', sc?.ok ? 'ok' : 'err');
+  } catch (e) {
+    showBanner(`Open failed: ${String(e)}`, 'err');
+  }
+}
+
+function copyText(text: string, msg = 'Copied') {
+  if (navigator.clipboard?.writeText) {
+    navigator.clipboard.writeText(text).then(() => showBanner(msg, 'ok')).catch(() => showBanner(text, 'ok'));
+  } else {
+    showBanner(text, 'ok');
+  }
+}
+
+async function loadVmFiles(name: string, path: string) {
+  vmFilesPath = path || '/content';
+  $('vmFilesPath').textContent = vmFilesPath;
+  const list = $('vmFilesList');
+  list.innerHTML = `<div class="empty">Listing ${esc(vmFilesPath)} on ${esc(name)}...</div>`;
+
+  if (isDemo) {
+    renderVmFilesEntries(name, [
+      { name: 'outputs', path: '/content/outputs', is_dir: true, size: 0, size_fmt: '' },
+      { name: 'asset_render_pack.zip', path: '/content/asset_render_pack.zip', is_dir: false, size: 42473577, size_fmt: '40.5 MB' },
+      { name: 'mesh_output.glb', path: '/content/mesh_output.glb', is_dir: false, size: 8421000, size_fmt: '8.0 MB' },
+    ]);
+    return;
+  }
+
+  try {
+    const res = await app.callServerTool({ name: 'colab_list_files', arguments: { name, path: vmFilesPath } });
+    const sc = res?.structuredContent as { ok?: boolean; entries?: VmFileEntry[]; message?: string } | undefined;
+    if (!sc?.ok) {
+      list.innerHTML = `<div class="empty">${esc(sc?.message || 'Unable to list files.')}</div>`;
+      return;
+    }
+    renderVmFilesEntries(name, sc.entries || []);
+  } catch (e) {
+    list.innerHTML = `<div class="empty">Error: ${esc(String(e))}</div>`;
+  }
+}
+
+function renderVmFilesEntries(name: string, entries: VmFileEntry[]) {
+  const list = $('vmFilesList');
+  list.innerHTML = '';
+  if (entries.length === 0) {
+    list.innerHTML = `<div class="empty">This folder is empty. Upload a file above or run a script.</div>`;
+    return;
+  }
+  for (const ent of entries) {
+    const row = document.createElement('div');
+    row.className = 'file-row';
+    row.innerHTML = `
+      <div style="display:flex;align-items:center;gap:8px;min-width:0;flex:1">
+        <span class="chip ${ent.is_dir ? 'muted' : 'dn'}">${ent.is_dir ? 'DIR' : 'FILE'}</span>
+        <span style="font-family:var(--mono);font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(ent.name)}</span>
+        ${ent.size_fmt ? `<span class="hint">${esc(ent.size_fmt)}</span>` : ''}
+      </div>
+      <div style="display:flex;gap:5px;flex-shrink:0"></div>
+    `;
+    const acts = row.lastElementChild as HTMLElement;
+    if (ent.is_dir) {
+      const bOpen = document.createElement('button');
+      bOpen.className = 'sm';
+      bOpen.textContent = 'Open';
+      bOpen.onclick = () => loadVmFiles(name, ent.path);
+      acts.appendChild(bOpen);
+    } else {
+      const bDl = document.createElement('button');
+      bDl.className = 'sm primary';
+      bDl.textContent = 'Download to PC';
+      bDl.onclick = () => downloadVmFile(name, ent.path);
+      acts.appendChild(bDl);
+    }
+    list.appendChild(row);
+  }
+}
+
+async function downloadVmFile(name: string, remotePath: string) {
+  if (isDemo) { showBanner(`Demo mode — would download ${remotePath} to PC`, 'ok'); return; }
+  showBanner(`Downloading ${remotePath} to your PC...`, 'ok');
+  try {
+    const res = await app.callServerTool({ name: 'colab_download_file', arguments: { name, remote_path: remotePath } });
+    const sc = res?.structuredContent as { ok?: boolean; local_path?: string; message?: string; snapshot?: Snapshot } | undefined;
+    if (sc?.snapshot) {
+      renderSnapshot(sc.snapshot);
+      const ws = getMergedSessions(sc.snapshot).find((w) => w.name === name);
+      renderSavedFilesStrip(ws);
+    }
+    showBanner(sc?.message || 'Downloaded', sc?.ok ? 'ok' : 'err');
+  } catch (e) {
+    showBanner(`Download failed: ${String(e)}`, 'err');
+  }
+}
+
+async function uploadToVm() {
+  if (!selectedSession || !selectedSessionActive) return;
+  const lp = ($('uploadLocalPath') as HTMLInputElement).value.trim();
+  if (!lp) { showBanner('Enter a local file path to upload.', 'err'); return; }
+  if (isDemo) { showBanner(`Demo mode — would upload ${lp} to ${vmFilesPath}`, 'ok'); return; }
+  showBanner(`Uploading ${lp} to ${vmFilesPath}...`, 'ok');
+  try {
+    const res = await app.callServerTool({ name: 'colab_upload_file', arguments: { name: selectedSession, local_path: lp, remote_dir: vmFilesPath } });
+    const sc = res?.structuredContent as { ok?: boolean; message?: string; snapshot?: Snapshot } | undefined;
+    if (sc?.snapshot) renderSnapshot(sc.snapshot);
+    showBanner(sc?.message || 'Uploaded', sc?.ok ? 'ok' : 'err');
+    if (sc?.ok) {
+      ($('uploadLocalPath') as HTMLInputElement).value = '';
+      loadVmFiles(selectedSession, vmFilesPath);
+    }
+  } catch (e) {
+    showBanner(`Upload failed: ${String(e)}`, 'err');
+  }
+}
+
+async function runLocalScript() {
+  if (!selectedSession || !selectedSessionActive) return;
+  const lp = ($('localScriptPath') as HTMLInputElement).value.trim();
+  if (!lp) { showBanner('Enter a local .py script path to run.', 'err'); return; }
+  if (isDemo) { showBanner(`Demo mode — would run ${lp} on ${selectedSession}`, 'ok'); return; }
+  const outEl = $('qrOut');
+  outEl.style.display = 'block';
+  outEl.textContent = `Running local script ${lp} on ${selectedSession}...`;
+  try {
+    const res = await app.callServerTool({ name: 'colab_run_local_script', arguments: { name: selectedSession, local_path: lp } });
+    const sc = res?.structuredContent as { ok?: boolean; output?: string; message?: string; snapshot?: Snapshot } | undefined;
+    outEl.textContent = sc?.output || sc?.message || '(no output)';
+    if (sc?.snapshot) renderSnapshot(sc.snapshot);
+  } catch (e) {
+    outEl.textContent = `Error: ${String(e)}`;
+  }
+}
+
+async function selectSession(name: string, isActive: boolean, autoProbeGpu = false, initialSubtab = 'logs') {
   selectedSession = name;
-  if (latestSnap) renderSessionsList(getMergedSessions(latestSnap));
+  selectedSessionActive = isActive;
+  vmFilesPath = '/content';
+  const merged = latestSnap ? getMergedSessions(latestSnap) : [];
+  if (latestSnap) renderSessionsList(merged);
+  const ws = merged.find((w) => w.name === name);
+  renderSavedFilesStrip(ws);
 
   $('inspTitle').textContent = name;
   $('inspSub').textContent = isActive
-    ? 'Live Colab runtime · logs, live GPU probe & Quick-Run console'
-    : 'Completed session · full stdout/stderr & file transfers';
+    ? 'Live Colab GPU runtime · run Python/scripts, browse & download VM files, inspect live GPU'
+    : 'Completed session (cloud VM disk cleared on stop) · downloaded files remain on your PC above';
+
+  $('inspSubtabs').style.display = isActive ? 'inline-flex' : 'none';
+  switchSubtab(isActive ? initialSubtab : 'logs');
 
   const acts = $('inspActions');
   acts.innerHTML = '';
@@ -489,7 +736,6 @@ async function selectSession(name: string, isActive: boolean, autoProbeGpu = fal
     acts.appendChild(bDel);
   }
 
-  $('inspQuickRun').style.display = isActive ? 'block' : 'none';
   $('qrOut').style.display = 'none';
   $('inspGpuBox').style.display = 'none';
   $('inspLogs').innerHTML = `<div class="empty">Loading session history for ${esc(name)}...</div>`;
@@ -625,12 +871,17 @@ function applyUiSettings(s: UiSettings, cli?: CliSettings) {
   ($('setShowTpus') as HTMLInputElement).checked = !!uiSettings.show_tpus;
   ($('setDefFallback') as HTMLInputElement).checked = !!uiSettings.default_fallback;
   ($('setDefHighMem') as HTMLInputElement).checked = !!uiSettings.default_high_mem;
+  ($('setDownloadDir') as HTMLInputElement).value = uiSettings.download_dir || '';
 
   if (cli) {
     ($('setCliUpdate') as HTMLInputElement).checked = !!cli.enable_update_check;
-    ($('setCliPubApi') as HTMLInputElement).checked = !!cli.use_public_api;
+    const pubEl = $('setCliPubApi') as HTMLInputElement;
+    pubEl.checked = !!cli.use_public_api;
+    pubEl.disabled = !cli.public_api_supported;
     $('cliVerSub').textContent = `${cli.cli_version || 'google-colab-cli'}${cli.latest_version ? ` · latest ${cli.latest_version}` : ''}`;
-    $('cliApiSub').textContent = `Tunnel API: ${cli.tunnel_api_supported ? 'OK' : 'N/A'} · Public API: ${cli.public_api_supported ? 'OK' : 'Unavailable'}`;
+    $('cliApiSub').textContent = cli.public_api_supported
+      ? 'Tunnel API: OK · Public API: Available'
+      : 'Unavailable on consumer Google AI Ultra/Pro OAuth (uses Tunnel API)';
   }
 
   restartPolling();
@@ -656,6 +907,7 @@ async function saveSettings() {
     show_tpus: ($('setShowTpus') as HTMLInputElement).checked,
     default_fallback: ($('setDefFallback') as HTMLInputElement).checked,
     default_high_mem: ($('setDefHighMem') as HTMLInputElement).checked,
+    download_dir: ($('setDownloadDir') as HTMLInputElement).value.trim() || undefined,
   };
   const nextCli = {
     enable_update_check: ($('setCliUpdate') as HTMLInputElement).checked,
@@ -784,7 +1036,7 @@ const QUICK_RUN_PRESETS: Record<string, string> = {
   smi: '# Quick-Run: nvidia-smi\nimport subprocess; print(subprocess.check_output(["nvidia-smi"], text=True))',
   sys: '# Quick-Run: Disk & RAM\nimport subprocess; print(subprocess.check_output(["df", "-h", "/content"], text=True)); print(subprocess.check_output(["free", "-h"], text=True))',
   torch: '# Quick-Run: PyTorch CUDA check\nimport torch; print("PyTorch:", torch.__version__, "CUDA:", torch.cuda.is_available(), "Device:", torch.cuda.get_device_name(0) if torch.cuda.is_available() else "None")',
-  files: '# Quick-Run: List /content\nimport os; print("\\n".join(sorted(os.listdir("/content"))[:40]))',
+  blender: '# Setup Headless Blender 5.2 LTS (OptiX/CUDA)\nimport os, subprocess, urllib.request\nurl = "https://download.blender.org/release/Blender5.2/blender-5.2.3-linux-x64.tar.xz"\nbl = "/content/blender-5.2.3-linux-x64/blender"\nif not os.path.exists(bl):\n    print("Downloading Blender 5.2.3 LTS...")\n    urllib.request.urlretrieve(url, "/content/blender.tar.xz")\n    subprocess.run(["tar", "-xf", "/content/blender.tar.xz", "-C", "/content"], check=True)\nprint(subprocess.check_output([bl, "--version"], text=True).splitlines()[0])',
 };
 
 async function runQuickSnippet(code: string) {
@@ -832,6 +1084,7 @@ async function launchVm() {
   const name = ($('sessName') as HTMLInputElement).value.trim() || 'gpu-worker';
   const highMem = ($('highMemChk') as HTMLInputElement).checked;
   const fallback = ($('fallbackChk') as HTMLInputElement).checked;
+  const action = ($('launchAction') as HTMLSelectElement).value || 'workspace';
   setBusy(true);
   showBanner(`Provisioning '${name}' on ${selectedGpu}${fallback ? ' (auto-fallback enabled)' : ''}...`, 'ok');
   try {
@@ -842,6 +1095,17 @@ async function launchVm() {
     const sc = res?.structuredContent as { ok?: boolean; message?: string; snapshot?: Snapshot } | undefined;
     if (sc?.snapshot) renderSnapshot(sc.snapshot);
     showBanner(sc?.message || 'Done', sc?.ok ? 'ok' : 'err');
+    if (sc?.ok) {
+      if (action === 'web') {
+        openSessionWeb(name);
+      } else {
+        switchTab('sessions');
+        await selectSession(name, true, false, 'run');
+        if (action === 'torch' || action === 'blender') {
+          runQuickSnippet(QUICK_RUN_PRESETS[action]);
+        }
+      }
+    }
   } catch (e) {
     showBanner(`Launch error: ${String(e)}`, 'err');
   } finally {
@@ -929,6 +1193,9 @@ function getDemoSnapshot(): Snapshot {
         duration_s: 740, duration_fmt: '12m 20s', est_cu: 2.06,
         exec_count: 5, error_count: 0, upload_count: 2, download_count: 1, event_count: 11,
         last_job: 'TRELLIS-image-large 3D mesh generation (96GB VRAM)', last_status: 'running',
+        downloaded_files: [
+          { name: 'asset_render_pack.zip', local_path: '~/Downloads/colab-gpu/blackwell-3d/asset_render_pack.zip', remote_path: '/content/asset_render_pack.zip', exists: true, size_fmt: '40.5 MB', time: 'Dec 7, 5:36 PM' },
+        ],
       },
       {
         name: 'blender-optix', gpu: 'T4', shape: 'STANDARD', endpoint: 'gpu-t4-s-02',
@@ -1019,9 +1286,20 @@ $('feedSearch').addEventListener('input', (e) => {
 });
 
 $('btnQrRun').onclick = () => {
-  const v = ($('qrInput') as HTMLInputElement).value.trim();
+  const v = ($('qrInput') as HTMLTextAreaElement).value.trim();
   if (v) runQuickSnippet(v);
 };
+$('btnRunLocalScript').onclick = () => runLocalScript();
+$('btnVmRefresh').onclick = () => { if (selectedSession) loadVmFiles(selectedSession, vmFilesPath); };
+$('btnVmUp').onclick = () => {
+  if (!selectedSession) return;
+  const parent = vmFilesPath.replace(/\/+$/, '').split('/').slice(0, -1).join('/') || '/';
+  loadVmFiles(selectedSession, parent);
+};
+$('btnVmUpload').onclick = () => uploadToVm();
+document.querySelectorAll('#inspSubtabs .subtab').forEach((el) => {
+  (el as HTMLButtonElement).onclick = () => switchSubtab((el as HTMLElement).dataset.st || 'logs');
+});
 document.querySelectorAll('.qr-btn').forEach((el) => {
   (el as HTMLButtonElement).onclick = () => {
     const key = (el as HTMLElement).dataset.preset || '';
