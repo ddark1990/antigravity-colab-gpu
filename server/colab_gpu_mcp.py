@@ -29,11 +29,11 @@ SERVER_DIR = Path(__file__).resolve().parent
 DEFAULT_HTML_PATH = SERVER_DIR / "dashboard.html"
 
 GPU_TIERS = [
-    {"id": "T4",   "label": "NVIDIA T4",               "vram": "16 GB", "arch": "Turing",    "cu_per_hr": 1.32,  "kind": "gpu", "best_for": "Fast boot, Cycles renders, light ML"},
-    {"id": "L4",   "label": "NVIDIA L4",               "vram": "24 GB", "arch": "Ada",       "cu_per_hr": 4.82,  "kind": "gpu", "best_for": "TRELLIS / Flux, fast OptiX bakes"},
-    {"id": "G4",   "label": "RTX PRO 6000 Blackwell",  "vram": "96 GB", "arch": "Blackwell", "cu_per_hr": 10.00, "kind": "gpu", "best_for": "96 GB VRAM AI 3D, 70B LLMs, heavy Cycles"},
-    {"id": "A100", "label": "NVIDIA A100",             "vram": "80 GB", "arch": "Ampere",    "cu_per_hr": 15.00, "kind": "gpu", "best_for": "Heavy training & multi-model pipelines"},
-    {"id": "H100", "label": "NVIDIA H100",             "vram": "80 GB", "arch": "Hopper",    "cu_per_hr": 22.00, "kind": "gpu", "best_for": "Maximum throughput training / inference"},
+    {"id": "T4",   "label": "NVIDIA T4",               "vram": "16 GB", "arch": "Turing",    "cu_per_hr": 1.32,  "kind": "gpu", "best_for": "Fast boot, batch inference, light GPU scripts"},
+    {"id": "L4",   "label": "NVIDIA L4",               "vram": "24 GB", "arch": "Ada",       "cu_per_hr": 4.82,  "kind": "gpu", "best_for": "Image/audio/3D generation, medium ML models"},
+    {"id": "G4",   "label": "RTX PRO 6000 Blackwell",  "vram": "96 GB", "arch": "Blackwell", "cu_per_hr": 10.00, "kind": "gpu", "best_for": "96 GB VRAM local LLMs, heavy inference & rendering"},
+    {"id": "A100", "label": "NVIDIA A100",             "vram": "80 GB", "arch": "Ampere",    "cu_per_hr": 15.00, "kind": "gpu", "best_for": "Heavy training, fine-tuning & multi-model pipelines"},
+    {"id": "H100", "label": "NVIDIA H100",             "vram": "80 GB", "arch": "Hopper",    "cu_per_hr": 22.00, "kind": "gpu", "best_for": "Maximum throughput training & inference"},
     {"id": "V5E1", "label": "Google TPU v5e-1",        "vram": "16 GB", "arch": "TPU v5e",   "cu_per_hr": 3.50,  "kind": "tpu", "best_for": "JAX / Flax / PyTorch XLA workloads"},
     {"id": "V6E1", "label": "Google TPU v6e-1",        "vram": "32 GB", "arch": "Trillium",  "cu_per_hr": 5.50,  "kind": "tpu", "best_for": "Next-gen JAX / XLA training & inference"},
 ]

@@ -498,15 +498,14 @@
             <div class="field-grid">
               <label class="field">
                 <span class="field-lbl">Session Name</span>
-                <input type="text" id="sessName" value="gpu-worker" placeholder="e.g. blender-bake or llm-test" style="width:100%">
+                <input type="text" id="sessName" value="gpu-worker" placeholder="e.g. ml-train or eval-run" style="width:100%">
               </label>
               <label class="field">
                 <span class="field-lbl">After Launch</span>
                 <select id="launchAction" style="width:100%;padding:6px 9px">
                   <option value="workspace">Open Workspace (Run Python / Files / Agents)</option>
-                  <option value="web">Open Colab Web Notebook in Browser</option>
-                  <option value="torch">Verify PyTorch + NVIDIA CUDA</option>
-                  <option value="blender">Install Headless Blender 5.2 (OptiX / CUDA)</option>
+                  <option value="web">Open Colab Notebook in Browser</option>
+                  <option value="torch">Verify GPU &amp; Environment (nvidia-smi + PyTorch)</option>
                 </select>
               </label>
             </div>
@@ -595,11 +594,11 @@
         <div id="st-run" style="display:none">
           <div class="qr-box">
             <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px;align-items:center">
-              <span class="field-lbl" style="margin-right:2px">1-Click Presets:</span>
+              <span class="field-lbl" style="margin-right:2px">1-Click Diagnostics:</span>
               <button class="sm qr-btn" data-preset="smi">nvidia-smi</button>
               <button class="sm qr-btn" data-preset="sys">Disk &amp; RAM</button>
               <button class="sm qr-btn" data-preset="torch">PyTorch CUDA</button>
-              <button class="sm qr-btn" data-preset="blender">Install Blender 5.2</button>
+              <button class="sm qr-btn" data-preset="env">Python &amp; Packages</button>
             </div>
             <label class="field" style="margin-bottom:8px">
               <span class="field-lbl">Python Snippet to Run on Colab GPU</span>

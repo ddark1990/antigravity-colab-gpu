@@ -750,7 +750,7 @@ async function selectSession(name: string, isActive: boolean, autoProbeGpu = fal
           <div><div class="kpi-label">Live GPU</div><b>NVIDIA RTX PRO 6000 Blackwell</b></div>
           <div><div class="kpi-label">VRAM Used</div><b>29,840 / 98,304 MiB (30%)</b></div>
           <div><div class="kpi-label">Util / Temp</div><b>84% · 61°C</b></div>
-          <div><div class="kpi-label">Top Process</div><div style="font-family:var(--mono);font-size:11px;color:var(--muted)">python3 (92% CPU)<br>blender (18% CPU)</div></div>
+          <div><div class="kpi-label">Top Process</div><div style="font-family:var(--mono);font-size:11px;color:var(--muted)">python3 (92% CPU)<br>vllm-worker (18% CPU)</div></div>
         </div>
       `;
     }
@@ -1033,10 +1033,10 @@ function renderSnapshot(snap: Snapshot) {
 }
 
 const QUICK_RUN_PRESETS: Record<string, string> = {
-  smi: '# Quick-Run: nvidia-smi\nimport subprocess; print(subprocess.check_output(["nvidia-smi"], text=True))',
-  sys: '# Quick-Run: Disk & RAM\nimport subprocess; print(subprocess.check_output(["df", "-h", "/content"], text=True)); print(subprocess.check_output(["free", "-h"], text=True))',
-  torch: '# Quick-Run: PyTorch CUDA check\nimport torch; print("PyTorch:", torch.__version__, "CUDA:", torch.cuda.is_available(), "Device:", torch.cuda.get_device_name(0) if torch.cuda.is_available() else "None")',
-  blender: '# Setup Headless Blender 5.2 LTS (OptiX/CUDA)\nimport os, subprocess, urllib.request\nurl = "https://download.blender.org/release/Blender5.2/blender-5.2.3-linux-x64.tar.xz"\nbl = "/content/blender-5.2.3-linux-x64/blender"\nif not os.path.exists(bl):\n    print("Downloading Blender 5.2.3 LTS...")\n    urllib.request.urlretrieve(url, "/content/blender.tar.xz")\n    subprocess.run(["tar", "-xf", "/content/blender.tar.xz", "-C", "/content"], check=True)\nprint(subprocess.check_output([bl, "--version"], text=True).splitlines()[0])',
+  smi: '# Diagnostic: nvidia-smi\nimport subprocess; print(subprocess.check_output(["nvidia-smi"], text=True))',
+  sys: '# Diagnostic: Disk & RAM\nimport subprocess; print(subprocess.check_output(["df", "-h", "/content"], text=True)); print(subprocess.check_output(["free", "-h"], text=True))',
+  torch: '# Diagnostic: GPU & PyTorch CUDA\nimport subprocess, torch\nprint("PyTorch:", torch.__version__, "| CUDA:", torch.cuda.is_available(), "| Device:", torch.cuda.get_device_name(0) if torch.cuda.is_available() else "None")\nprint(subprocess.check_output(["nvidia-smi", "--query-gpu=name,memory.used,memory.total,driver_version", "--format=csv,noheader"], text=True))',
+  env: '# Diagnostic: Python & Environment\nimport platform, sys, subprocess\nprint("Python:", sys.version.splitlines()[0], "| OS:", platform.platform())\nprint(subprocess.check_output([sys.executable, "-m", "pip", "list", "--format=columns"], text=True)[:1500])',
 };
 
 async function runQuickSnippet(code: string) {
@@ -1101,8 +1101,8 @@ async function launchVm() {
       } else {
         switchTab('sessions');
         await selectSession(name, true, false, 'run');
-        if (action === 'torch' || action === 'blender') {
-          runQuickSnippet(QUICK_RUN_PRESETS[action]);
+        if (action === 'torch') {
+          runQuickSnippet(QUICK_RUN_PRESETS.torch);
         }
       }
     }
@@ -1183,41 +1183,41 @@ function getDemoSnapshot(): Snapshot {
     updated: '5:40:12 PM',
     usage: { balance: 2846.50, rate_per_hr: 11.32, active_assignments: 2, raw: '' },
     sessions: [
-      { name: 'blackwell-3d', gpu: 'G4', details: 'RTX PRO 6000 96GB' },
-      { name: 'blender-optix', gpu: 'T4', details: 'Tesla T4 16GB' },
+      { name: 'llm-eval-g4', gpu: 'G4', details: 'RTX PRO 6000 96GB' },
+      { name: 'train-worker', gpu: 'T4', details: 'Tesla T4 16GB' },
     ],
     work_sessions: [
       {
-        name: 'blackwell-3d', gpu: 'G4', shape: 'STANDARD', endpoint: 'gpu-g4-s-01',
+        name: 'llm-eval-g4', gpu: 'G4', shape: 'STANDARD', endpoint: 'gpu-g4-s-01',
         is_active: true, started: 'Dec 7, 5:28 PM', ended: 'Running now',
         duration_s: 740, duration_fmt: '12m 20s', est_cu: 2.06,
         exec_count: 5, error_count: 0, upload_count: 2, download_count: 1, event_count: 11,
-        last_job: 'TRELLIS-image-large 3D mesh generation (96GB VRAM)', last_status: 'running',
+        last_job: 'Run batch inference & benchmark suite (96GB VRAM)', last_status: 'running',
         downloaded_files: [
-          { name: 'asset_render_pack.zip', local_path: '~/Downloads/colab-gpu/blackwell-3d/asset_render_pack.zip', remote_path: '/content/asset_render_pack.zip', exists: true, size_fmt: '40.5 MB', time: 'Dec 7, 5:36 PM' },
+          { name: 'eval_results.parquet', local_path: '~/Downloads/colab-gpu/llm-eval-g4/eval_results.parquet', remote_path: '/content/eval_results.parquet', exists: true, size_fmt: '40.5 MB', time: 'Dec 7, 5:36 PM' },
         ],
       },
       {
-        name: 'blender-optix', gpu: 'T4', shape: 'STANDARD', endpoint: 'gpu-t4-s-02',
+        name: 'train-worker', gpu: 'T4', shape: 'STANDARD', endpoint: 'gpu-t4-s-02',
         is_active: true, started: 'Dec 7, 5:14 PM', ended: 'Running now',
         duration_s: 1580, duration_fmt: '26m 20s', est_cu: 0.58,
         exec_count: 9, error_count: 0, upload_count: 4, download_count: 3, event_count: 19,
-        last_job: 'Pipeline (7 steps: 1_BUILD → 6_SHEETS)', last_status: 'running',
+        last_job: 'Fine-tune LoRA adapter (epoch 3/3)', last_status: 'running',
       },
       {
-        name: 'triposr-bench', gpu: 'T4', shape: 'STANDARD', endpoint: 'gpu-t4-s-03',
+        name: 'embed-batch', gpu: 'T4', shape: 'STANDARD', endpoint: 'gpu-t4-s-03',
         is_active: false, started: 'Dec 7, 5:08 PM', ended: 'Dec 7, 5:14 PM',
         duration_s: 359, duration_fmt: '5m 59s', est_cu: 0.13,
         exec_count: 4, error_count: 0, upload_count: 1, download_count: 3, event_count: 10,
-        last_job: 'Downloaded mesh_raw_output.obj (2.7 MB)', last_status: 'ok',
+        last_job: 'Downloaded embeddings_v2.npy (18.4 MB)', last_status: 'ok',
       },
     ],
     recent_activity: [
-      { ts: 1, time: 'Dec 7, 5:39 PM', session: 'blackwell-3d', gpu: 'G4', kind: 'exec', status: 'ok', title: 'TRELLIS-image-large 3D PBR mesh generation', detail: 'Generated 48,120 tris GLB in 18.4s (VRAM peak 29.2 GB)', event_index: 9 },
-      { ts: 2, time: 'Dec 7, 5:37 PM', session: 'blender-optix', gpu: 'T4', kind: 'exec', status: 'ok', title: 'Pipeline (5 steps: 1_BUILD → 5_OPTIX_RENDERS)', detail: 'Baked 5x 2K HDRP maps in 171.1s + 20 OptiX renders', event_index: 15 },
-      { ts: 3, time: 'Dec 7, 5:35 PM', session: 'blender-optix', gpu: 'T4', kind: 'download', status: 'ok', title: 'Downloaded asset_render_pack.zip (40.5 MB)', detail: '/content/asset_render_pack.zip → ./out/asset_render_pack.zip', event_index: 14 },
-      { ts: 4, time: 'Dec 7, 5:14 PM', session: 'triposr-bench', gpu: 'T4', kind: 'exec', status: 'ok', title: 'MIT stabilityai/TripoSR inference benchmark', detail: 'Exported 52,510 tris OBJ in 5.72s on Tesla T4', event_index: 7 },
-      { ts: 5, time: 'Dec 7, 5:12 PM', session: 'triposr-bench', gpu: 'T4', kind: 'upload', status: 'ok', title: 'Uploaded concept_ref_3q.png (412 KB)', detail: './refs/concept_ref_3q.png → /content/concept_ref_3q.png', event_index: 2 },
+      { ts: 1, time: 'Dec 7, 5:39 PM', session: 'llm-eval-g4', gpu: 'G4', kind: 'exec', status: 'ok', title: 'Run batch evaluation benchmark (vLLM)', detail: 'Completed 1,200 prompts in 18.4s (VRAM peak 29.2 GB)', event_index: 9 },
+      { ts: 2, time: 'Dec 7, 5:37 PM', session: 'train-worker', gpu: 'T4', kind: 'exec', status: 'ok', title: 'Fine-tune LoRA adapter (epoch 3/3)', detail: 'Loss 0.412 -> 0.184 | saved checkpoint to /content/ckpt', event_index: 15 },
+      { ts: 3, time: 'Dec 7, 5:35 PM', session: 'llm-eval-g4', gpu: 'G4', kind: 'download', status: 'ok', title: 'Downloaded eval_results.parquet (40.5 MB)', detail: '/content/eval_results.parquet → ~/Downloads/colab-gpu/llm-eval-g4/eval_results.parquet', event_index: 14 },
+      { ts: 4, time: 'Dec 7, 5:14 PM', session: 'embed-batch', gpu: 'T4', kind: 'exec', status: 'ok', title: 'Generate vector embeddings batch', detail: 'Encoded 25,000 docs in 5.72s on Tesla T4', event_index: 7 },
+      { ts: 5, time: 'Dec 7, 5:12 PM', session: 'embed-batch', gpu: 'T4', kind: 'upload', status: 'ok', title: 'Uploaded corpus_chunk.jsonl (4.2 MB)', detail: './data/corpus_chunk.jsonl → /content/corpus_chunk.jsonl', event_index: 2 },
     ],
     gpu_tiers: [
       { id: 'T4', label: 'NVIDIA T4', vram: '16 GB', arch: 'Turing', cu_per_hr: 1.32, best_for: 'Fast boot, Cycles renders' },
@@ -1240,9 +1240,9 @@ function getDemoSnapshot(): Snapshot {
 
 function getDemoEvents(name: string): LogEvent[] {
   return [
-    { index: 3, time: 'Dec 7, 5:39 PM', type: 'execution', status: 'ok', title: `Run GPU workload on ${name}`, detail: 'Completed in 18.4s', code: 'import torch\nprint(torch.cuda.get_device_name(0))', output: '[GPU] NVIDIA RTX PRO 6000 Blackwell (96 GB VRAM)\n[DONE] Generated 48,120 tris PBR mesh in 18.4s' },
-    { index: 2, time: 'Dec 7, 5:36 PM', type: 'download', status: 'ok', title: 'Downloaded asset_render_pack.zip (40.5 MB)', detail: '/content/asset_render_pack.zip → ./out/asset_render_pack.zip', code: '', output: '' },
-    { index: 1, time: 'Dec 7, 5:30 PM', type: 'upload', status: 'ok', title: 'Uploaded input_bundle.zip (843 KB)', detail: './staging/input_bundle.zip → /content/input_bundle.zip', code: '', output: '' },
+    { index: 3, time: 'Dec 7, 5:39 PM', type: 'execution', status: 'ok', title: `Run batch evaluation on ${name}`, detail: 'Completed in 18.4s', code: 'import torch\nprint(torch.cuda.get_device_name(0))', output: '[GPU] NVIDIA RTX PRO 6000 Blackwell (96 GB VRAM)\n[DONE] Evaluated 1,200 prompts in 18.4s' },
+    { index: 2, time: 'Dec 7, 5:36 PM', type: 'download', status: 'ok', title: 'Downloaded eval_results.parquet (40.5 MB)', detail: '/content/eval_results.parquet → ~/Downloads/colab-gpu/llm-eval-g4/eval_results.parquet', code: '', output: '' },
+    { index: 1, time: 'Dec 7, 5:30 PM', type: 'upload', status: 'ok', title: 'Uploaded dataset_sample.jsonl (4.2 MB)', detail: './data/dataset_sample.jsonl → /content/dataset_sample.jsonl', code: '', output: '' },
   ];
 }
 
@@ -1323,7 +1323,7 @@ app.onhostcontextchanged = (ctx) => {
     renderSnapshot(getDemoSnapshot());
     const tabParam = new URLSearchParams(window.location.search).get('tab');
     if (tabParam) switchTab(tabParam);
-    if (tabParam === 'sessions') selectSession('blackwell-3d', true, true);
+    if (tabParam === 'sessions') selectSession('llm-eval-g4', true, true);
     if (new URLSearchParams(window.location.search).get('drawer') === '1') openSettingsDrawer();
     return;
   }

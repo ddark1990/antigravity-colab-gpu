@@ -14,12 +14,11 @@ Google AI Ultra / Pro **Colab Compute Units** are a **separate monthly pool** (w
 
 | Workload | Recommended Tier | Why |
 |---|---|---|
-| **Parallel headless Blender bakes & Cycles renders** (weapons, props, buildings, ships) | `T4` (16 GB, `~1.32 CU/hr`) or `L4` (24 GB, `~4.82 CU/hr`) | Spin up 2–6 VMs in parallel (~2.6 s boot on T4) with zero local GPU/Unity lag. Prefer `CUDA` for `ShaderNodeBevel` baking on T4 and `OPTIX` for Cycles rendering. |
-| **Open-weights AI image / texture / audio gen** (Flux, SDXL, Whisper, Kokoro/Bark, rembg) | `L4` (24 GB) or `T4` (16 GB) | Clean batch generation without competing for local VRAM. |
-| **Open-weights AI 3D generation** (`TRELLIS`, `Hunyuan3D-2`, `SPAR3D`, `TripoSR`) | `G4` (96 GB, `~10 CU/hr`) or `L4`/`A100` (use `T4` only for lightweight `TripoSR` blockouts) | Best for organic props, rocks, flora, and rough blockouts — keep crisp hero hard-surface assets on native Blender scripts. |
-| **Local LLMs / embeddings / batch evals / fine-tuning** (vLLM, LoRA, datasets) | `G4` (96 GB), `A100` (80 GB, `~15 CU/hr`), or `H100` (80 GB, `~22 CU/hr`) | Fits 70B+ models or heavy training runs that exceed consumer GPUs. |
+| **Parallel batch GPU jobs & headless rendering** | `T4` (16 GB, `~1.32 CU/hr`) or `L4` (24 GB, `~4.82 CU/hr`) | Spin up multiple VMs in parallel (~3 s T4 boot) without slowing down your local machine. |
+| **Open-weights image, audio & embeddings** (Flux, SDXL, Whisper, TTS, embeddings) | `L4` (24 GB) or `T4` (16 GB) | Clean batch generation without competing for local VRAM. |
+| **Local LLMs, 3D/video models & LoRA fine-tuning** (vLLM, diffusers, PyTorch) | `G4` (96 GB, `~10 CU/hr`), `A100` (80 GB, `~15 CU/hr`), or `H100` (80 GB, `~22 CU/hr`) | Fits 70B+ models, heavy inference, and training runs that exceed consumer GPUs. |
 | **JAX / Flax / PyTorch XLA** | `V5E1` / `V6E1` TPUs | Dedicated TPU acceleration via `colab new --tpu V5E1`. |
-| **Keep Local (do NOT offload)** | Local PC | Interactive viewports (`blenderwright`, Unity Editor), live PlayMode visual/perf captures, and tiny `< 5 s` scripts. |
+| **Keep Local (do NOT offload)** | Local PC | Interactive GUI apps/viewports, real-time debugging, and tiny `< 5 s` scripts. |
 
 ## Mandatory Operating Rules
 1. **Check balance & active VMs first:** call `colab_usage_summary` or `colab usage` before provisioning.
