@@ -55,6 +55,7 @@ DEFAULT_UI_SETTINGS: dict[str, Any] = {
     "download_dir": str(Path.home() / "Downloads" / "colab-gpu"),
     "monthly_grant_cu": 400.0,
     "renewal_day": 1,
+    "idle_alert_min": 10,
     "cu_grants": [],
 }
 SESSION_NAME_RE = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9_-]{0,31}$")
@@ -76,8 +77,10 @@ APP_ONLY_META = {
     "ui": {"visibility": ["app"]},
 }
 
-# In-memory burn history for live sparkline during server lifetime
+# In-memory burn history, account cache & live probe cache during server lifetime
 _BURN_HISTORY: list[dict[str, Any]] = []
+_ACCOUNT_CACHE: dict[str, Any] = {"ts": 0.0, "data": None}
+_TELEMETRY_CACHE: dict[str, dict[str, Any]] = {}
 
 
 def _strip_ansi(s: str) -> str:
@@ -133,6 +136,12 @@ def _save_ui_settings(patch: dict[str, Any]) -> dict[str, Any]:
         try:
             rd = int(patch["renewal_day"])
             cfg["renewal_day"] = max(1, min(28, rd))
+        except Exception:
+            pass
+    if "idle_alert_min" in patch:
+        try:
+            iam = int(patch["idle_alert_min"])
+            cfg["idle_alert_min"] = max(1, min(120, iam))
         except Exception:
             pass
     if "cu_grants" in patch and isinstance(patch["cu_grants"], list):
@@ -454,14 +463,56 @@ def _extract_exec_summary(ev: dict[str, Any]) -> tuple[str, str, str]:
     return status, headline, full_out
 
 
-def _scan_cli_history(active_names: set[str]) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
-    """Read google-colab-cli ~/.config/colab-cli/history/*.jsonl into session summaries + recent jobs."""
+def _get_account_info(force: bool = False) -> dict[str, Any]:
+    """Return signed-in Google account & OAuth token health from `colab whoami` (cached 120s)."""
+    now = time.time()
+    if not force and _ACCOUNT_CACHE["data"] is not None and (now - _ACCOUNT_CACHE["ts"]) < 120.0:
+        return dict(_ACCOUNT_CACHE["data"])
+    rc, raw = _run_colab("whoami", timeout=10)
+    email = ""
+    provider = ""
+    expires_in = ""
+    if rc == 0 and raw:
+        m_e = re.search(r"Email:\s*(\S+)", raw)
+        if m_e:
+            email = m_e.group(1).strip()
+        m_p = re.search(r"Auth provider:\s*(\S+)", raw)
+        if m_p:
+            provider = m_p.group(1).strip()
+        m_x = re.search(r"Expires in:\s*(.+)", raw)
+        if m_x:
+            expires_in = m_x.group(1).strip()
+    data = {
+        "ok": rc == 0 and bool(email),
+        "email": email,
+        "provider": provider,
+        "expires_in": expires_in,
+    }
+    _ACCOUNT_CACHE["ts"] = now
+    _ACCOUNT_CACHE["data"] = data
+    return dict(data)
+
+
+def _scan_cli_history(active_names: set[str], idle_alert_min: int = 10) -> tuple[list[dict[str, Any]], list[dict[str, Any]], dict[str, Any]]:
+    """Read google-colab-cli ~/.config/colab-cli/history/*.jsonl into session summaries, recent jobs & spend rollup."""
     hdir = _colab_history_dir()
+    empty_spend = {
+        "today_cu": 0.0, "week_cu": 0.0, "month_cu": 0.0, "total_cu": 0.0,
+        "sessions_today": 0, "sessions_7d": 0, "sessions_30d": 0, "by_tier": [],
+    }
     if not hdir.is_dir():
-        return [], []
+        return [], [], empty_spend
+
+    now_dt = datetime.now().astimezone()
+    today_start = now_dt.replace(hour=0, minute=0, second=0, microsecond=0)
+    week_cutoff = now_dt - timedelta(days=7)
+    month_cutoff = now_dt - timedelta(days=30)
 
     session_summaries: list[dict[str, Any]] = []
     recent_events: list[dict[str, Any]] = []
+    tier_totals: dict[str, dict[str, Any]] = {}
+    today_cu = week_cu = month_cu = total_cu = 0.0
+    sess_today = sess_7d = sess_30d = 0
 
     for fp in sorted(hdir.glob("*.jsonl"), key=lambda p: p.stat().st_mtime, reverse=True):
         sess_name = fp.stem
@@ -488,12 +539,14 @@ def _scan_cli_history(active_names: set[str]) -> tuple[list[dict[str, Any]], lis
         started_dt: datetime | None = None
         ended_dt: datetime | None = None
         last_dt: datetime | None = None
+        last_work_dt: datetime | None = None
         exec_count = 0
         error_count = 0
         upload_count = 0
         download_count = 0
         last_job = ""
         last_status = "ok"
+        last_output_tail = ""
         downloaded_map: dict[str, dict[str, Any]] = {}
 
         for idx, ev in enumerate(events):
@@ -510,11 +563,14 @@ def _scan_cli_history(active_names: set[str]) -> tuple[list[dict[str, Any]], lis
                 shape = str(ev.get("machine_shape") or "STANDARD").upper()
                 endpoint = str(ev.get("endpoint") or "")
                 started_dt = dt or started_dt
+                last_work_dt = dt or last_work_dt
                 ended_dt = None
             elif etype == "session_terminated":
                 ended_dt = dt
             elif etype == "execution":
                 exec_count += 1
+                if dt:
+                    last_work_dt = dt
                 code = str(ev.get("code") or "")
                 st, headline, full_out = _extract_exec_summary(ev)
                 title = _summarize_code_title(code, full_out)
@@ -522,6 +578,9 @@ def _scan_cli_history(active_names: set[str]) -> tuple[list[dict[str, Any]], lis
                     error_count += 1
                 last_job = title
                 last_status = st
+                non_empty_lines = [ln.rstrip() for ln in full_out.splitlines() if ln.strip()]
+                if non_empty_lines:
+                    last_output_tail = "\n".join(non_empty_lines[-6:])[-800:]
                 recent_events.append({
                     "ts": dt.timestamp() if dt else 0.0,
                     "time": _fmt_local_time(dt),
@@ -540,8 +599,12 @@ def _scan_cli_history(active_names: set[str]) -> tuple[list[dict[str, Any]], lis
                 local_exists = bool(local_p and Path(local_p).exists())
                 if kind == "upload":
                     upload_count += 1
+                    if dt:
+                        last_work_dt = dt
                 elif kind == "download":
                     download_count += 1
+                    if dt:
+                        last_work_dt = dt
                     if local_p:
                         lp = Path(local_p)
                         downloaded_map[local_p] = {
@@ -569,10 +632,45 @@ def _scan_cli_history(active_names: set[str]) -> tuple[list[dict[str, Any]], lis
                     })
 
         is_active = sess_name in active_names
-        end_ref = datetime.now().astimezone() if is_active else (ended_dt or last_dt)
+        end_ref = now_dt if is_active else (ended_dt or last_dt)
         duration_s = (end_ref - started_dt).total_seconds() if (started_dt and end_ref) else None
         rate = TIER_CU_RATE.get(gpu, 0.0)
         est_cu = round((duration_s / 3600.0) * rate, 3) if (duration_s and rate > 0) else 0.0
+
+        # Passive idle detection for active VMs (no kernel interference)
+        idle_min: float | None = None
+        idle_alert = False
+        idle_wasted_cu = 0.0
+        if is_active:
+            ref_act = last_work_dt or started_dt
+            if ref_act:
+                idle_min = max(0.0, round((now_dt - ref_act).total_seconds() / 60.0, 1))
+                # If a live probe confirmed the kernel is busy, never falsely flag idle!
+                cached_tel = _TELEMETRY_CACHE.get(sess_name)
+                probe_busy = bool(cached_tel and (cached_tel.get("kernel_busy") or (cached_tel.get("gpu") or {}).get("util_pct", 0) >= 5))
+                if idle_min >= idle_alert_min and rate > 0 and not probe_busy:
+                    idle_alert = True
+                    idle_wasted_cu = round((idle_min / 60.0) * rate, 2)
+
+        # Aggregate spend summary across Today / 7d / 30d / All
+        ref_ts = end_ref or started_dt
+        total_cu += est_cu
+        if ref_ts:
+            if ref_ts >= today_start:
+                today_cu += est_cu
+                sess_today += 1
+            if ref_ts >= week_cutoff:
+                week_cu += est_cu
+                sess_7d += 1
+            if ref_ts >= month_cutoff:
+                month_cu += est_cu
+                sess_30d += 1
+        if gpu not in tier_totals:
+            tier_totals[gpu] = {"gpu": gpu, "sessions": 0, "hours": 0.0, "cu": 0.0}
+        tier_totals[gpu]["sessions"] += 1
+        if duration_s and duration_s > 0:
+            tier_totals[gpu]["hours"] += duration_s / 3600.0
+        tier_totals[gpu]["cu"] += est_cu
 
         session_summaries.append({
             "name": sess_name,
@@ -591,14 +689,35 @@ def _scan_cli_history(active_names: set[str]) -> tuple[list[dict[str, Any]], lis
             "download_count": download_count,
             "event_count": len(events),
             "last_job": last_job or ("Active VM" if is_active else "Session closed"),
+            "last_output_tail": last_output_tail,
             "last_status": "running" if is_active else last_status,
+            "idle_min": idle_min,
+            "idle_alert": idle_alert,
+            "idle_wasted_cu": idle_wasted_cu,
             "downloaded_files": list(downloaded_map.values())[-12:][::-1],
             "sort_ts": (last_dt.timestamp() if last_dt else fp.stat().st_mtime),
         })
 
+    by_tier = sorted(
+        [
+            {"gpu": v["gpu"], "sessions": v["sessions"], "hours": round(v["hours"], 2), "cu": round(v["cu"], 2)}
+            for v in tier_totals.values()
+        ],
+        key=lambda x: (-x["cu"], -x["sessions"]),
+    )
+    spend_summary = {
+        "today_cu": round(today_cu, 2),
+        "week_cu": round(week_cu, 2),
+        "month_cu": round(month_cu, 2),
+        "total_cu": round(total_cu, 2),
+        "sessions_today": sess_today,
+        "sessions_7d": sess_7d,
+        "sessions_30d": sess_30d,
+        "by_tier": by_tier,
+    }
     session_summaries.sort(key=lambda r: (0 if r["is_active"] else 1, -r["sort_ts"]))
     recent_events.sort(key=lambda r: -r["ts"])
-    return session_summaries[:20], recent_events[:24]
+    return session_summaries[:20], recent_events[:24], spend_summary
 
 
 def _read_session_log_events(name: str, limit: int = 50) -> dict[str, Any]:
@@ -763,6 +882,9 @@ def _compute_rollover_buckets(balance: float | None, ui_cfg: dict[str, Any]) -> 
     active_buckets = [b for b in buckets if b["remaining_cu"] > 0.01]
     next_exp = active_buckets[0] if active_buckets else None
     expiring_soon_cu = round(sum(b["remaining_cu"] for b in active_buckets if b["days_left"] <= 14), 2)
+    next_days = next_exp["days_left"] if next_exp else None
+    next_cu = next_exp["remaining_cu"] if next_exp else 0.0
+    daily_pace = round(next_cu / max(1, next_days), 1) if (next_days is not None and next_cu > 0) else 0.0
 
     return {
         "mode": mode,
@@ -770,8 +892,11 @@ def _compute_rollover_buckets(balance: float | None, ui_cfg: dict[str, Any]) -> 
         "renewal_day": renewal_day,
         "expiring_soon_cu": expiring_soon_cu,
         "next_expiry_date": next_exp["expires"] if next_exp else "",
-        "next_expiry_days": next_exp["days_left"] if next_exp else None,
-        "next_expiry_cu": next_exp["remaining_cu"] if next_exp else 0.0,
+        "next_expiry_days": next_days,
+        "next_expiry_cu": next_cu,
+        "daily_pace_cu": daily_pace,
+        "daily_pace_t4_hrs": round(daily_pace / 1.32, 1) if daily_pace > 0 else 0.0,
+        "daily_pace_g4_hrs": round(daily_pace / 10.0, 1) if daily_pace > 0 else 0.0,
         "untracked_cu": untracked_cu,
         "buckets": buckets,
     }
@@ -798,12 +923,19 @@ def _collect_snapshot() -> dict[str, Any]:
     u_rc, u_raw = _run_colab("usage", timeout=15)
     s_rc, s_raw = _run_colab("sessions", timeout=15)
     usage = _parse_usage(u_raw)
+    ui_cfg = _load_ui_settings()
     sessions = _parse_sessions(s_raw)
     authenticated = (u_rc == 0 and usage["balance"] is not None)
     active_names = {s["name"] for s in sessions}
-    work_sessions, recent_activity = _scan_cli_history(active_names)
+    # Prune telemetry cache for stopped sessions
+    for k in list(_TELEMETRY_CACHE.keys()):
+        if k not in active_names:
+            _TELEMETRY_CACHE.pop(k, None)
+    work_sessions, recent_activity, spend_summary = _scan_cli_history(
+        active_names, idle_alert_min=int(ui_cfg.get("idle_alert_min", 10))
+    )
 
-    # Enrich active sessions with latest job title from history
+    # Enrich active sessions with latest job title & live telemetry cache
     by_name = {w["name"]: w for w in work_sessions}
     for s in sessions:
         w = by_name.get(s["name"])
@@ -811,6 +943,8 @@ def _collect_snapshot() -> dict[str, Any]:
             s["last_job"] = w["last_job"]
             s["duration_fmt"] = w["duration_fmt"]
             s["exec_count"] = w["exec_count"]
+        if s["name"] in _TELEMETRY_CACHE:
+            s["telemetry"] = _TELEMETRY_CACHE[s["name"]]
 
     now_label = datetime.now().strftime("%I:%M:%S %p")
     if usage["balance"] is not None:
@@ -828,13 +962,15 @@ def _collect_snapshot() -> dict[str, Any]:
     if not authenticated:
         err = "Not signed in to Google Colab CLI. Run `colab whoami` in a terminal to complete one-time OAuth."
 
-    ui_cfg = _load_ui_settings()
     return {
         "cli_installed": True,
         "authenticated": authenticated,
+        "account": _get_account_info(),
         "updated": now_label,
         "usage": usage,
         "rollover": _compute_rollover_buckets(usage["balance"], ui_cfg),
+        "spend_summary": spend_summary,
+        "telemetry": dict(_TELEMETRY_CACHE),
         "sessions": sessions,
         "sessions_raw": s_raw,
         "work_sessions": work_sessions,
@@ -926,7 +1062,7 @@ def colab_get_session_log(name: str, limit: int = 40) -> CallToolResult:
 
 @mcp.tool(name="colab_probe_gpu", meta=APP_ONLY_META)
 def colab_probe_gpu(name: str) -> CallToolResult:
-    """App-only telemetry: probe live GPU utilization, VRAM, temperature, and running processes on an active VM."""
+    """App-only telemetry: probe live GPU util, VRAM, temp, power, system RAM, /content disk & top processes."""
     clean = name.strip()
     if not SESSION_NAME_RE.match(clean):
         return CallToolResult(
@@ -934,17 +1070,45 @@ def colab_probe_gpu(name: str) -> CallToolResult:
             structuredContent={"ok": False, "message": "Invalid session name"},
         )
     probe_code = (
-        "# Live GPU Telemetry Probe (nvidia-smi + top processes)\n"
-        "import json, shutil, subprocess\n"
-        "info = {'gpu': None, 'procs': []}\n"
+        "# Live VM Telemetry Probe (GPU + RAM + /content Disk + Top Processes)\n"
+        "import json, os, shutil, subprocess\n"
+        "info = {'gpu': None, 'ram': None, 'disk': None, 'procs': [], 'idle_suspect': False}\n"
         "if shutil.which('nvidia-smi'):\n"
-        "    q = subprocess.check_output(['nvidia-smi', '--query-gpu=name,memory.used,memory.total,utilization.gpu,temperature.gpu', '--format=csv,noheader,nounits'], text=True).strip()\n"
+        "    q = subprocess.check_output(['nvidia-smi', '--query-gpu=name,memory.used,memory.total,utilization.gpu,temperature.gpu,power.draw', '--format=csv,noheader,nounits'], text=True).strip()\n"
         "    if q:\n"
         "        parts = [p.strip() for p in q.splitlines()[0].split(',')]\n"
         "        if len(parts) >= 5:\n"
-        "            info['gpu'] = {'name': parts[0], 'vram_used_mb': int(parts[1]), 'vram_total_mb': int(parts[2]), 'util_pct': int(parts[3]), 'temp_c': int(parts[4])}\n"
+        "            pw = None\n"
+        "            if len(parts) >= 6:\n"
+        "                try: pw = round(float(parts[5]), 1)\n"
+        "                except Exception: pw = None\n"
+        "            info['gpu'] = {'name': parts[0], 'vram_used_mb': int(float(parts[1])), 'vram_total_mb': int(float(parts[2])), 'util_pct': int(float(parts[3])), 'temp_c': int(float(parts[4])), 'power_w': pw}\n"
+        "try:\n"
+        "    mem = {}\n"
+        "    for ln in open('/proc/meminfo'):\n"
+        "        k, v = ln.split(':', 1)\n"
+        "        mem[k.strip()] = int(v.strip().split()[0])\n"
+        "    tot_kb = mem.get('MemTotal', 0)\n"
+        "    avail_kb = mem.get('MemAvailable', mem.get('MemFree', 0))\n"
+        "    if tot_kb > 0:\n"
+        "        used_gb = round((tot_kb - avail_kb) / 1048576.0, 2)\n"
+        "        tot_gb = round(tot_kb / 1048576.0, 2)\n"
+        "        info['ram'] = {'used_gb': used_gb, 'total_gb': tot_gb, 'pct': round((tot_kb - avail_kb) * 100.0 / tot_kb, 1)}\n"
+        "except Exception: pass\n"
+        "try:\n"
+        "    du = shutil.disk_usage('/content' if os.path.isdir('/content') else '/')\n"
+        "    info['disk'] = {'used_gb': round(du.used / (1024**3), 1), 'total_gb': round(du.total / (1024**3), 1), 'free_gb': round(du.free / (1024**3), 1), 'pct': round(du.used * 100.0 / max(1, du.total), 1)}\n"
+        "except Exception: pass\n"
         "ps = subprocess.check_output(['ps', '-eo', 'pid,pcpu,pmem,comm', '--sort=-pcpu'], text=True).splitlines()[1:7]\n"
         "info['procs'] = [l.strip() for l in ps if l.strip()]\n"
+        "top_cpu = 0.0\n"
+        "for row in info['procs']:\n"
+        "    toks = row.split()\n"
+        "    if len(toks) >= 4 and toks[3] not in ('ps', 'python3', 'ipykernel_launc'):\n"
+        "        try: top_cpu = max(top_cpu, float(toks[1]))\n"
+        "        except Exception: pass\n"
+        "g_util = (info['gpu'] or {}).get('util_pct', 0)\n"
+        "info['idle_suspect'] = (g_util <= 2 and top_cpu < 8.0)\n"
         "print('__GPU_PROBE__' + json.dumps(info))\n"
     )
     exe = _find_colab_exe()
@@ -954,18 +1118,43 @@ def colab_probe_gpu(name: str) -> CallToolResult:
             structuredContent={"ok": False, "message": "google-colab-cli not installed"},
         )
     try:
-        r = subprocess.run([exe, "exec", "-s", clean, "--timeout", "18"], input=probe_code, capture_output=True, text=True, timeout=22)
+        r = subprocess.run([exe, "exec", "-s", clean, "--timeout", "12"], input=probe_code, capture_output=True, text=True, timeout=16)
         out = r.stdout + "\n" + r.stderr
         for line in out.splitlines():
             if "__GPU_PROBE__" in line:
                 payload = json.loads(line.split("__GPU_PROBE__", 1)[1])
+                payload["probed_at"] = datetime.now().strftime("%I:%M:%S %p")
+                payload["kernel_busy"] = False
+                _TELEMETRY_CACHE[clean] = dict(payload)
                 return CallToolResult(
                     content=[TextContent(type="text", text="ok")],
                     structuredContent={"ok": True, "session": clean, **payload},
                 )
+        if "timed out" in out.lower() or r.returncode == 124:
+            busy_payload = {"kernel_busy": True, "probed_at": datetime.now().strftime("%I:%M:%S %p"), "idle_suspect": False}
+            _TELEMETRY_CACHE[clean] = busy_payload
+            return CallToolResult(
+                content=[TextContent(type="text", text="Kernel busy")],
+                structuredContent={
+                    "ok": True, "session": clean, "kernel_busy": True,
+                    "message": "Kernel is BUSY actively executing a job (GPU is working; detailed metrics resume when the cell finishes).",
+                    **busy_payload,
+                },
+            )
         return CallToolResult(
             content=[TextContent(type="text", text=out.strip()[:200])],
             structuredContent={"ok": False, "session": clean, "message": out.strip()[:240] or "Probe returned no GPU data"},
+        )
+    except subprocess.TimeoutExpired:
+        busy_payload = {"kernel_busy": True, "probed_at": datetime.now().strftime("%I:%M:%S %p"), "idle_suspect": False}
+        _TELEMETRY_CACHE[clean] = busy_payload
+        return CallToolResult(
+            content=[TextContent(type="text", text="Kernel busy")],
+            structuredContent={
+                "ok": True, "session": clean, "kernel_busy": True,
+                "message": "Kernel is BUSY actively executing a job (GPU is working; detailed metrics resume when the cell finishes).",
+                **busy_payload,
+            },
         )
     except Exception as exc:
         return CallToolResult(

@@ -28,8 +28,40 @@ interface RolloverSummary {
   next_expiry_date: string;
   next_expiry_days: number | null;
   next_expiry_cu: number;
+  daily_pace_cu?: number;
+  daily_pace_t4_hrs?: number;
+  daily_pace_g4_hrs?: number;
   untracked_cu: number;
   buckets: RolloverBucket[];
+}
+
+interface AccountInfo {
+  ok: boolean;
+  email: string;
+  provider: string;
+  expires_in: string;
+}
+
+interface SpendSummary {
+  today_cu: number;
+  week_cu: number;
+  month_cu: number;
+  total_cu: number;
+  sessions_today: number;
+  sessions_7d: number;
+  sessions_30d: number;
+  by_tier: { gpu: string; sessions: number; hours: number; cu: number }[];
+}
+
+interface VmTelemetry {
+  kernel_busy?: boolean;
+  probed_at?: string;
+  idle_suspect?: boolean;
+  message?: string;
+  gpu?: { name: string; vram_used_mb: number; vram_total_mb: number; util_pct: number; temp_c: number; power_w?: number | null } | null;
+  ram?: { used_gb: number; total_gb: number; pct: number } | null;
+  disk?: { used_gb: number; total_gb: number; free_gb: number; pct: number } | null;
+  procs?: string[];
 }
 
 interface UiSettings {
@@ -41,6 +73,7 @@ interface UiSettings {
   download_dir?: string;
   monthly_grant_cu?: number;
   renewal_day?: number;
+  idle_alert_min?: number;
   cu_grants?: CuGrant[];
 }
 
@@ -107,7 +140,11 @@ interface WorkSession {
   download_count: number;
   event_count: number;
   last_job: string;
+  last_output_tail?: string;
   last_status: string;
+  idle_min?: number | null;
+  idle_alert?: boolean;
+  idle_wasted_cu?: number;
   downloaded_files?: DownloadedFile[];
 }
 
@@ -150,6 +187,7 @@ interface HistoryPoint {
 interface Snapshot {
   cli_installed: boolean;
   authenticated: boolean;
+  account?: AccountInfo;
   updated: string;
   usage: {
     balance: number | null;
@@ -158,6 +196,8 @@ interface Snapshot {
     raw: string;
   };
   rollover?: RolloverSummary;
+  spend_summary?: SpendSummary;
+  telemetry?: Record<string, VmTelemetry>;
   sessions: SessionItem[];
   work_sessions: WorkSession[];
   recent_activity: ActivityItem[];
@@ -181,6 +221,7 @@ let uiSettings: UiSettings = {
   animations: true,
   monthly_grant_cu: 400,
   renewal_day: 1,
+  idle_alert_min: 10,
   cu_grants: [],
 };
 let draftGrants: CuGrant[] = [];
@@ -260,11 +301,18 @@ function renderGpuGrid(snap: Snapshot) {
   const bal = snap.usage?.balance;
   const tiers = (snap.gpu_tiers || []).filter((t) => uiSettings.show_tpus || t.kind !== 'tpu');
   const maxHrs = bal ? Math.max(1, bal / 1.32) : 1;
+  const liveCountByTier: Record<string, number> = {};
+  for (const s of snap.sessions || []) {
+    const g = (s.gpu || '').toUpperCase();
+    liveCountByTier[g] = (liveCountByTier[g] || 0) + 1;
+  }
   const grid = $('gpuGrid');
   grid.innerHTML = '';
   for (const t of tiers) {
+    const liveN = liveCountByTier[t.id.toUpperCase()] || 0;
     const card = document.createElement('div');
-    card.className = 'gpu-card';
+    card.className = `gpu-card${liveN > 0 ? ' active-tier' : ''}`;
+    card.title = t.best_for || t.label;
     const hrs = bal !== null && bal !== undefined && t.cu_per_hr > 0 ? bal / t.cu_per_hr : 0;
     const hrsTxt = bal !== null && bal !== undefined && t.cu_per_hr > 0
       ? `~${hrs >= 100 ? Math.round(hrs).toLocaleString() : hrs.toFixed(1)} hrs`
@@ -272,10 +320,10 @@ function renderGpuGrid(snap: Snapshot) {
     const pct = bal ? Math.min(100, Math.max(8, (Math.log10(hrs + 1) / Math.log10(maxHrs + 1)) * 100)) : 0;
     card.innerHTML = `
       <div class="gpu-card-top">
-        <span class="gpu-id">${esc(t.id)}</span>
+        <span class="gpu-id">${esc(t.id)}${liveN > 0 ? ` <span class="chip live" style="margin-left:4px;font-size:9.5px">● ${liveN} LIVE</span>` : ''}</span>
         <span class="gpu-vram">${esc(t.vram)}</span>
       </div>
-      <div class="gpu-name" title="${esc(t.label)}">${esc(t.label)}</div>
+      <div class="gpu-name" title="${esc(t.best_for || t.label)}">${esc(t.label)}</div>
       <div class="gpu-meta">
         <span class="gpu-hrs">${esc(hrsTxt)}</span>
         <span class="gpu-rate">${t.cu_per_hr} CU/hr</span>
@@ -286,11 +334,61 @@ function renderGpuGrid(snap: Snapshot) {
   }
 }
 
+function renderSpendSummary(snap: Snapshot) {
+  const sp = snap.spend_summary;
+  const grid = $('spendGrid');
+  const tiers = $('spendTiers');
+  const hint = $('spendHint');
+  if (!sp) {
+    grid.innerHTML = '';
+    tiers.innerHTML = `<div class="hint">No completed session spend recorded yet.</div>`;
+    return;
+  }
+  hint.textContent = `${sp.total_cu.toFixed(2)} CU across all logged sessions`;
+  grid.innerHTML = `
+    <div class="spend-cell">
+      <div class="kpi-label">Today</div>
+      <div class="spend-val">${sp.today_cu.toFixed(2)} CU</div>
+      <div class="hint">${sp.sessions_today} session${sp.sessions_today === 1 ? '' : 's'}</div>
+    </div>
+    <div class="spend-cell">
+      <div class="kpi-label">Last 7 Days</div>
+      <div class="spend-val">${sp.week_cu.toFixed(2)} CU</div>
+      <div class="hint">${sp.sessions_7d} session${sp.sessions_7d === 1 ? '' : 's'}</div>
+    </div>
+    <div class="spend-cell">
+      <div class="kpi-label">Last 30 Days</div>
+      <div class="spend-val">${sp.month_cu.toFixed(2)} CU</div>
+      <div class="hint">${sp.sessions_30d} session${sp.sessions_30d === 1 ? '' : 's'}</div>
+    </div>
+  `;
+  tiers.innerHTML = '';
+  if (!sp.by_tier.length) {
+    tiers.innerHTML = `<span class="hint">Run a GPU session to see per-tier spend breakdown.</span>`;
+  } else {
+    for (const bt of sp.by_tier) {
+      const chip = document.createElement('span');
+      chip.className = 'chip';
+      chip.textContent = `${bt.gpu}: ${bt.cu.toFixed(2)} CU · ${bt.hours.toFixed(1)}h (${bt.sessions})`;
+      tiers.appendChild(chip);
+    }
+  }
+}
+
 function renderRollover(snap: Snapshot) {
   const wrap = $('rolloverList');
   const note = $('rolloverNote');
+  const paceEl = $('rolloverPace');
   const r = snap.rollover;
   wrap.innerHTML = '';
+  if (r && r.next_expiry_days !== null && r.next_expiry_days <= 30 && r.next_expiry_cu > 0 && (r.daily_pace_cu || 0) > 0) {
+    paceEl.style.display = 'block';
+    paceEl.className = `pace-callout${r.next_expiry_days <= 7 ? ' urgent' : ''}`;
+    paceEl.innerHTML = `<b>Use-it-or-lose-it pace:</b> ${r.next_expiry_cu.toFixed(0)} CU expire in <b>${r.next_expiry_days}d</b> (${esc(r.next_expiry_date)}) &mdash; ~<b>${r.daily_pace_cu?.toFixed(1)} CU/day</b> free to use (~${r.daily_pace_t4_hrs?.toFixed(1)}h T4 or ~${r.daily_pace_g4_hrs?.toFixed(1)}h G4/day).`;
+  } else {
+    paceEl.style.display = 'none';
+    paceEl.innerHTML = '';
+  }
   if (!r || (!r.buckets.length && !r.untracked_cu)) {
     wrap.innerHTML = `<div class="empty">Configure your monthly renewal day or add CU grants in Settings to track 90-day expiries.</div>`;
     return;
@@ -395,7 +493,13 @@ function chipForKind(kind: string, status: string): [string, string] {
   return ['chip muted', kind.toUpperCase()];
 }
 
-function renderActiveVmBanner(rows: WorkSession[]) {
+function barColorClass(pct: number): string {
+  if (pct >= 88) return 'err';
+  if (pct >= 70) return 'warn';
+  return 'ok';
+}
+
+function renderActiveVmBanner(rows: WorkSession[], telMap: Record<string, VmTelemetry> = {}) {
   const active = rows.filter((r) => r.is_active);
   const card = $('activeVmCard');
   if (active.length === 0) {
@@ -406,19 +510,57 @@ function renderActiveVmBanner(rows: WorkSession[]) {
   const list = $('activeVmList');
   list.innerHTML = '';
   for (const r of active) {
+    const tel = telMap[r.name];
+    let stateChip = `<span class="chip live">● LIVE</span>`;
+    if (tel?.kernel_busy) {
+      stateChip = `<span class="chip ok">● BUSY (RUNNING)</span>`;
+    } else if (r.idle_alert || tel?.idle_suspect) {
+      const m = r.idle_min !== null && r.idle_min !== undefined ? `${Math.round(r.idle_min)}m` : 'now';
+      const w = r.idle_wasted_cu && r.idle_wasted_cu > 0 ? ` · ~${r.idle_wasted_cu.toFixed(2)} CU` : '';
+      stateChip = `<span class="chip err">⚠ IDLE ${esc(m)}${esc(w)}</span>`;
+    }
+
+    let telHtml = '';
+    if (tel?.kernel_busy) {
+      telHtml = `<div class="vm-tel-strip"><span class="chip ok">Kernel busy executing job</span><span class="hint">Checked ${esc(tel.probed_at || '')}</span></div>`;
+    } else if (tel?.gpu || tel?.ram || tel?.disk) {
+      const parts: string[] = [];
+      if (tel.gpu) {
+        const vp = tel.gpu.vram_total_mb > 0 ? Math.round((tel.gpu.vram_used_mb / tel.gpu.vram_total_mb) * 100) : 0;
+        parts.push(`<span class="vm-tel-item">GPU <b>${tel.gpu.util_pct}%</b> <span class="mini-bar"><span class="mini-bar-fill" style="width:${tel.gpu.util_pct}%"></span></span></span>`);
+        parts.push(`<span class="vm-tel-item">VRAM <b>${(tel.gpu.vram_used_mb / 1024).toFixed(1)}/${(tel.gpu.vram_total_mb / 1024).toFixed(0)}G</b> <span class="mini-bar"><span class="mini-bar-fill" style="width:${vp}%"></span></span></span>`);
+        parts.push(`<span class="vm-tel-item">${tel.gpu.temp_c}°C${tel.gpu.power_w ? ` · ${tel.gpu.power_w}W` : ''}</span>`);
+      }
+      if (tel.ram) {
+        parts.push(`<span class="vm-tel-item">RAM <b>${tel.ram.used_gb}/${tel.ram.total_gb}G</b></span>`);
+      }
+      if (tel.disk) {
+        parts.push(`<span class="vm-tel-item">Disk <b>${tel.disk.free_gb}G free</b></span>`);
+      }
+      if (tel.probed_at) parts.push(`<span class="hint">@ ${esc(tel.probed_at)}</span>`);
+      telHtml = `<div class="vm-tel-strip">${parts.join('')}</div>`;
+    }
+
+    const tailHtml = r.last_output_tail
+      ? `<details style="margin-top:6px"><summary style="cursor:pointer;font-size:11px;color:var(--accent);font-weight:500">Latest output tail</summary><pre class="log-pre" style="max-height:110px;margin-top:5px">${esc(r.last_output_tail)}</pre></details>`
+      : '';
+
     const div = document.createElement('div');
     div.className = 'vm-card';
+    div.style.alignItems = 'flex-start';
     div.innerHTML = `
-      <div class="vm-card-left">
+      <div class="vm-card-left" style="flex:1;min-width:240px">
         <div class="vm-title">
-          <span class="chip live">● LIVE</span>
+          ${stateChip}
           <span>${esc(r.name)}</span>
           <span class="chip">${esc(r.gpu)}</span>
           <span class="hint">${esc(r.duration_fmt)}${r.est_cu > 0 ? ` · ~${r.est_cu.toFixed(2)} CU` : ''}</span>
         </div>
         <div class="hint">${esc(r.last_job)}</div>
+        ${telHtml}
+        ${tailHtml}
       </div>
-      <div style="display:flex;gap:6px;flex-wrap:wrap"></div>
+      <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center"></div>
     `;
     const acts = div.lastElementChild as HTMLElement;
     const bGpu = document.createElement('button');
@@ -831,26 +973,65 @@ async function selectSession(name: string, isActive: boolean, autoProbeGpu = fal
 async function probeLiveGpu(name: string) {
   const box = $('inspGpuBox');
   box.style.display = 'block';
-  box.innerHTML = `<div class="hint" style="padding:8px 0">Probing live NVIDIA GPU on <b>${esc(name)}</b>...</div>`;
+  box.innerHTML = `<div class="hint" style="padding:8px 0">Probing live NVIDIA GPU, RAM &amp; /content disk on <b>${esc(name)}</b>...</div>`;
   try {
     const res = await app.callServerTool({ name: 'colab_probe_gpu', arguments: { name } });
-    const sc = res?.structuredContent as {
-      ok?: boolean; message?: string;
-      gpu?: { name: string; vram_used_mb: number; vram_total_mb: number; util_pct: number; temp_c: number } | null;
-      procs?: string[];
-    } | undefined;
+    const sc = res?.structuredContent as (VmTelemetry & { ok?: boolean }) | undefined;
     if (!sc?.ok) {
-      box.innerHTML = `<div class="hint" style="color:var(--danger);padding:8px 0">GPU probe failed: ${esc(sc?.message || 'unknown error')}</div>`;
+      box.innerHTML = `<div class="hint" style="color:var(--danger);padding:8px 0">Telemetry probe failed: ${esc(sc?.message || 'unknown error')}</div>`;
+      return;
+    }
+    if (sc.kernel_busy) {
+      box.innerHTML = `
+        <div class="gpu-meter" style="grid-template-columns:1fr">
+          <div>
+            <span class="chip ok">● KERNEL BUSY</span>
+            <span style="margin-left:8px;font-weight:500">${esc(sc.message || 'Active job executing on this runtime.')}</span>
+            <div class="hint" style="margin-top:4px">Checked at ${esc(sc.probed_at || '')} · Re-probe after the running cell finishes for exact nvidia-smi &amp; VRAM readings.</div>
+          </div>
+        </div>
+      `;
       return;
     }
     const g = sc.gpu;
-    const pct = g && g.vram_total_mb > 0 ? Math.round((g.vram_used_mb / g.vram_total_mb) * 100) : 0;
+    const ram = sc.ram;
+    const disk = sc.disk;
+    const vramPct = g && g.vram_total_mb > 0 ? Math.round((g.vram_used_mb / g.vram_total_mb) * 100) : 0;
+    const idleBanner = sc.idle_suspect
+      ? `<div class="pace-callout" style="margin-bottom:10px"><b>⚠ Idle GPU detected (0–2% util):</b> This VM appears idle while still billing compute units. Stop it if your work is complete.</div>`
+      : '';
     box.innerHTML = `
+      ${idleBanner}
       <div class="gpu-meter">
-        <div><div class="kpi-label">Live GPU</div><b>${esc(g ? g.name : 'CPU Only')}</b></div>
-        <div><div class="kpi-label">VRAM Used</div><b>${g ? `${g.vram_used_mb.toLocaleString()} / ${g.vram_total_mb.toLocaleString()} MiB (${pct}%)` : '--'}</b></div>
-        <div><div class="kpi-label">Util / Temp</div><b>${g ? `${g.util_pct}% · ${g.temp_c}°C` : '--'}</b></div>
-        <div><div class="kpi-label">Top Processes</div><div style="font-family:var(--mono);font-size:10.5px;color:var(--muted)">${(sc.procs || []).slice(0, 3).map(esc).join('<br>')}</div></div>
+        <div>
+          <div class="kpi-label">Live GPU</div>
+          <b>${esc(g ? g.name : 'CPU Only')}</b>
+          <div class="hint">${g ? `${g.temp_c}°C${g.power_w ? ` · ${g.power_w} W` : ''}` : 'No NVIDIA device'}</div>
+        </div>
+        <div>
+          <div class="kpi-label">GPU Util</div>
+          <b>${g ? `${g.util_pct}%` : '--'}</b>
+          ${g ? `<div class="bar-track"><div class="bar-fill ${g.util_pct >= 5 ? 'ok' : 'warn'}" style="width:${g.util_pct}%"></div></div>` : ''}
+        </div>
+        <div>
+          <div class="kpi-label">VRAM Used</div>
+          <b>${g ? `${g.vram_used_mb.toLocaleString()} / ${g.vram_total_mb.toLocaleString()} MiB (${vramPct}%)` : '--'}</b>
+          ${g ? `<div class="bar-track"><div class="bar-fill ${barColorClass(vramPct)}" style="width:${vramPct}%"></div></div>` : ''}
+        </div>
+        <div>
+          <div class="kpi-label">System RAM</div>
+          <b>${ram ? `${ram.used_gb} / ${ram.total_gb} GB (${ram.pct}%)` : '--'}</b>
+          ${ram ? `<div class="bar-track"><div class="bar-fill ${barColorClass(ram.pct)}" style="width:${ram.pct}%"></div></div>` : ''}
+        </div>
+        <div>
+          <div class="kpi-label">Disk (/content)</div>
+          <b>${disk ? `${disk.used_gb} / ${disk.total_gb} GB (${disk.free_gb} GB free)` : '--'}</b>
+          ${disk ? `<div class="bar-track"><div class="bar-fill ${barColorClass(disk.pct)}" style="width:${disk.pct}%"></div></div>` : ''}
+        </div>
+        <div>
+          <div class="kpi-label">Top Processes</div>
+          <div style="font-family:var(--mono);font-size:10.5px;color:var(--muted)">${(sc.procs || []).slice(0, 4).map(esc).join('<br>')}</div>
+        </div>
       </div>
     `;
   } catch (e) {
@@ -922,6 +1103,7 @@ function applyUiSettings(s: UiSettings, cli?: CliSettings) {
   ($('setDownloadDir') as HTMLInputElement).value = uiSettings.download_dir || '';
   ($('setMonthlyCu') as HTMLInputElement).value = String(uiSettings.monthly_grant_cu ?? 400);
   ($('setRenewalDay') as HTMLInputElement).value = String(uiSettings.renewal_day ?? 1);
+  ($('setIdleMin') as HTMLSelectElement).value = String(uiSettings.idle_alert_min ?? 10);
   draftGrants = Array.isArray(uiSettings.cu_grants) ? uiSettings.cu_grants.map((g) => ({ ...g })) : [];
   renderDraftGrants();
 
@@ -959,6 +1141,7 @@ async function saveSettings() {
     download_dir: ($('setDownloadDir') as HTMLInputElement).value.trim() || undefined,
     monthly_grant_cu: Number(($('setMonthlyCu') as HTMLInputElement).value) || 0,
     renewal_day: Number(($('setRenewalDay') as HTMLInputElement).value) || 1,
+    idle_alert_min: Number(($('setIdleMin') as HTMLSelectElement).value) || 10,
     cu_grants: draftGrants,
   };
   const nextCli = {
@@ -1053,6 +1236,15 @@ function renderSnapshot(snap: Snapshot) {
     statusText.textContent = `Idle (0.00 CU/hr) · ${snap.updated}`;
   }
 
+  const acctEl = $('acctPill');
+  if (snap.account?.ok && snap.account.email) {
+    acctEl.style.display = 'inline-flex';
+    const exp = snap.account.expires_in ? ` · token ${snap.account.expires_in}` : '';
+    acctEl.textContent = `${snap.account.email}${exp}`;
+  } else {
+    acctEl.style.display = 'none';
+  }
+
   $('kpiBal').textContent = bal !== null && bal !== undefined ? `${bal.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} CU` : '--';
   const balSub = $('kpiBalSub');
   if (snap.rollover && snap.rollover.next_expiry_days !== null && snap.rollover.next_expiry_cu > 0) {
@@ -1066,7 +1258,10 @@ function renderSnapshot(snap: Snapshot) {
   const rateEl = $('kpiRate');
   rateEl.textContent = `${rate.toFixed(2)} / hr`;
   rateEl.className = `kpi-val ${rate > 0 ? 'c-warn' : 'c-ok'}`;
-  $('kpiRateSub').textContent = rate > 0 ? `~${(rate / 60).toFixed(3)} CU / minute` : 'Zero compute units burning';
+  const todaySp = snap.spend_summary?.today_cu ?? 0;
+  $('kpiRateSub').textContent = rate > 0
+    ? `~${(rate / 60).toFixed(3)} CU/min · ${todaySp.toFixed(2)} CU today`
+    : (todaySp > 0 ? `0 burning · ${todaySp.toFixed(2)} CU spent today` : 'Zero compute units burning');
 
   $('kpiActive').textContent = String(active);
   $('kpiActiveSub').textContent = `${rows.length} session${rows.length === 1 ? '' : 's'} tracked`;
@@ -1085,8 +1280,9 @@ function renderSnapshot(snap: Snapshot) {
   $('cntSessions').textContent = String(rows.length);
   $('cntActivity').textContent = String((snap.recent_activity || []).length);
 
-  renderActiveVmBanner(rows);
+  renderActiveVmBanner(rows, snap.telemetry || {});
   renderGpuGrid(snap);
+  renderSpendSummary(snap);
   renderRollover(snap);
   renderSparkline(snap.history || []);
   renderOverviewLists(rows, snap.recent_activity || []);
@@ -1183,8 +1379,37 @@ function getDemoSnapshot(): Snapshot {
   return {
     cli_installed: true,
     authenticated: true,
+    account: { ok: true, email: 'demo@example.com', provider: 'oauth2', expires_in: '54m' },
     updated: '5:40:12 PM',
     usage: { balance: 2846.50, rate_per_hr: 11.32, active_assignments: 2, raw: '' },
+    spend_summary: {
+      today_cu: 2.77, week_cu: 14.35, month_cu: 48.20, total_cu: 61.90,
+      sessions_today: 3, sessions_7d: 9, sessions_30d: 24,
+      by_tier: [
+        { gpu: 'G4', sessions: 4, hours: 2.1, cu: 21.0 },
+        { gpu: 'T4', sessions: 16, hours: 14.5, cu: 19.14 },
+        { gpu: 'L4', sessions: 4, hours: 1.67, cu: 8.06 },
+      ],
+    },
+    rollover: {
+      mode: 'estimated', monthly_grant_cu: 400, renewal_day: 1,
+      expiring_soon_cu: 246.5, next_expiry_date: 'Dec 18, 2026', next_expiry_days: 11, next_expiry_cu: 246.5,
+      daily_pace_cu: 22.4, daily_pace_t4_hrs: 17.0, daily_pace_g4_hrs: 2.2, untracked_cu: 1646.5,
+      buckets: [
+        { label: 'Sep Monthly Grant', granted: 'Sep 19, 2026', expires: 'Dec 18, 2026', days_left: 11, granted_cu: 400, remaining_cu: 246.5, status: 'soon' },
+        { label: 'Oct Monthly Grant', granted: 'Oct 19, 2026', expires: 'Jan 17, 2027', days_left: 41, granted_cu: 400, remaining_cu: 400, status: 'ok' },
+        { label: 'Nov Monthly Grant', granted: 'Nov 19, 2026', expires: 'Feb 17, 2027', days_left: 72, granted_cu: 400, remaining_cu: 400, status: 'ok' },
+      ],
+    },
+    telemetry: {
+      'llm-eval-g4': {
+        kernel_busy: false, probed_at: '5:39:50 PM', idle_suspect: false,
+        gpu: { name: 'NVIDIA RTX PRO 6000 Blackwell', vram_used_mb: 29840, vram_total_mb: 98304, util_pct: 84, temp_c: 61, power_w: 184.5 },
+        ram: { used_gb: 18.4, total_gb: 53.0, pct: 34.7 },
+        disk: { used_gb: 31.2, total_gb: 225.0, free_gb: 193.8, pct: 13.9 },
+        procs: ['1420 92.0 14.2 python3', '1499 18.4 6.1 vllm-worker'],
+      },
+    },
     sessions: [
       { name: 'llm-eval-g4', gpu: 'G4', details: 'RTX PRO 6000 96GB' },
       { name: 'train-worker', gpu: 'T4', details: 'Tesla T4 16GB' },

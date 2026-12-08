@@ -281,7 +281,36 @@
   .chip.err { background: rgba(239,68,68,0.10); color: #f87171; border-color: rgba(239,68,68,0.26); }
   .chip.up { background: rgba(139,92,246,0.10); color: #c4b5fd; border-color: rgba(139,92,246,0.24); }
   .chip.dn { background: rgba(59,130,246,0.10); color: #93c5fd; border-color: rgba(59,130,246,0.26); }
+  .chip.warn { background: rgba(234,179,8,0.14); color: #facc15; border-color: rgba(234,179,8,0.34); }
   .chip.muted { background: var(--surface-2); color: var(--muted); border-color: var(--border); }
+
+  /* Telemetry Progress Bars, Spend Grid & Callout Strips */
+  .bar-track { width: 100%; height: 5px; border-radius: 999px; background: var(--surface-2); overflow: hidden; margin-top: 5px; }
+  .bar-fill { height: 100%; border-radius: 999px; background: var(--accent); transition: width .25s ease; }
+  .bar-fill.ok { background: var(--ok); }
+  .bar-fill.warn { background: var(--warn); }
+  .bar-fill.err { background: var(--danger); }
+  .spend-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 9px; margin-bottom: 10px; }
+  .spend-cell { padding: 10px 12px; border-radius: 9px; background: var(--bg); border: 1px solid var(--border); }
+  .spend-val { font-size: 17px; font-weight: 600; margin-top: 3px; font-variant-numeric: tabular-nums; }
+  .tier-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+  .pace-callout {
+    padding: 9px 12px; border-radius: 9px; margin-bottom: 10px; font-size: 12px;
+    background: rgba(234,179,8,0.09); border: 1px solid rgba(234,179,8,0.30); color: var(--text-soft);
+  }
+  .pace-callout.urgent { background: rgba(239,68,68,0.10); border-color: rgba(239,68,68,0.36); color: #fca5a5; }
+  .vm-tel-strip {
+    display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-top: 6px;
+    font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums;
+  }
+  .vm-tel-item { display: inline-flex; align-items: center; gap: 5px; }
+  .mini-bar { width: 44px; height: 4px; border-radius: 999px; background: var(--surface-2); overflow: hidden; display: inline-block; }
+  .mini-bar-fill { height: 100%; background: var(--accent); border-radius: 999px; }
+  .acct-pill {
+    display: inline-flex; align-items: center; gap: 5px; font-size: 11.5px;
+    padding: 1px 8px; border-radius: 999px; background: var(--surface-2); border: 1px solid var(--border); color: var(--text-soft);
+  }
+  .gpu-card.active-tier { border-color: rgba(234,179,8,0.45); background: rgba(234,179,8,0.04); }
 
   /* Active VM Strip */
   .vm-list { display: flex; flex-direction: column; gap: 8px; }
@@ -420,6 +449,7 @@
         <h1 class="brand-title">Colab NVIDIA GPU <span class="pill-brand">Google AI Ultra / Pro</span></h1>
         <div class="brand-sub">
           <span class="status-pill"><span class="dot" id="statusDot"></span><span id="statusText">Connecting...</span></span>
+          <span class="acct-pill" id="acctPill" style="display:none"></span>
           <span>Separate pool from Gemini &amp; Antigravity quota</span>
         </div>
       </div>
@@ -515,11 +545,21 @@
 
         <div class="card">
           <div class="card-head">
+            <h2>Compute Spend Summary</h2>
+            <span class="hint" id="spendHint">Logged across CLI history</span>
+          </div>
+          <div class="spend-grid" id="spendGrid"></div>
+          <div class="tier-chips" id="spendTiers"></div>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
             <h2>90-Day Rollover &amp; Expiry Tracker</h2>
             <div style="display:flex;gap:6px;align-items:center">
               <button class="ghost sm" id="btnEditGrants">Configure Grants</button>
             </div>
           </div>
+          <div id="rolloverPace" style="display:none"></div>
           <div id="rolloverList" class="feed"></div>
           <div class="hint" id="rolloverNote" style="margin-top:8px">FIFO estimate (oldest CUs burn first). Google's CLI API only reports total balance — log exact grant dates in Settings for exact countdowns.</div>
         </div>
@@ -684,6 +724,18 @@
           <span class="set-row-sub">Default Sessions &amp; Logs view to runs + transfers</span>
         </div>
         <label class="sw"><input type="checkbox" id="setHideLs" checked><span class="sw-track"></span></label>
+      </div>
+      <div class="set-row">
+        <div class="set-row-info">
+          <span class="set-row-label">Idle-burn warning threshold</span>
+          <span class="set-row-sub">Flag active VMs with no activity burning CUs</span>
+        </div>
+        <select id="setIdleMin">
+          <option value="5">5 min</option>
+          <option value="10" selected>10 min</option>
+          <option value="15">15 min</option>
+          <option value="30">30 min</option>
+        </select>
       </div>
     </div>
 
