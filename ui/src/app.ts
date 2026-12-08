@@ -7,9 +7,6 @@ import {
 interface UiSettings {
   auto_refresh_sec: number;
   show_auto_refresh_in_header: boolean;
-  default_gpu: string;
-  default_fallback: boolean;
-  default_high_mem: boolean;
   show_tpus: boolean;
   hide_ls_by_default: boolean;
   animations: boolean;
@@ -140,7 +137,6 @@ interface Snapshot {
 }
 
 const app = new App({ name: 'Colab GPU', version: '1.0.0' }, {});
-let selectedGpu = 'T4';
 let appliedDefaults = false;
 let busy = false;
 let pollTimer: number | null = null;
@@ -148,9 +144,6 @@ let latestSnap: Snapshot | null = null;
 let uiSettings: UiSettings = {
   auto_refresh_sec: 15,
   show_auto_refresh_in_header: false,
-  default_gpu: 'T4',
-  default_fallback: true,
-  default_high_mem: false,
   show_tpus: false,
   hide_ls_by_default: true,
   animations: true,
@@ -229,21 +222,19 @@ function getMergedSessions(snap: Snapshot): WorkSession[] {
 
 function renderGpuGrid(snap: Snapshot) {
   const bal = snap.usage?.balance;
-  const baseTiers = (snap.gpu_tiers || []).filter((t) => uiSettings.show_tpus || t.kind !== 'tpu');
-  const tiers: GpuTier[] = [
-    ...baseTiers,
-    { id: 'CPU', label: 'Standard CPU', vram: '0 GB', arch: 'x86_64', cu_per_hr: 0, kind: 'cpu', best_for: 'Free scripts' },
-  ];
+  const tiers = (snap.gpu_tiers || []).filter((t) => uiSettings.show_tpus || t.kind !== 'tpu');
+  const maxHrs = bal ? Math.max(1, bal / 1.32) : 1;
   const grid = $('gpuGrid');
   grid.innerHTML = '';
   for (const t of tiers) {
-    const btn = document.createElement('button');
-    btn.type = 'button';
-    btn.className = `gpu-card${selectedGpu === t.id ? ' active' : ''}`;
-    const hrsTxt = t.cu_per_hr <= 0
-      ? 'Free / 0 CU'
-      : (bal !== null && bal !== undefined ? `~${bal / t.cu_per_hr >= 100 ? Math.round(bal / t.cu_per_hr) : (bal / t.cu_per_hr).toFixed(1)}h left` : '--');
-    btn.innerHTML = `
+    const card = document.createElement('div');
+    card.className = 'gpu-card';
+    const hrs = bal !== null && bal !== undefined && t.cu_per_hr > 0 ? bal / t.cu_per_hr : 0;
+    const hrsTxt = bal !== null && bal !== undefined && t.cu_per_hr > 0
+      ? `~${hrs >= 100 ? Math.round(hrs).toLocaleString() : hrs.toFixed(1)} hrs`
+      : '--';
+    const pct = bal ? Math.min(100, Math.max(8, (Math.log10(hrs + 1) / Math.log10(maxHrs + 1)) * 100)) : 0;
+    card.innerHTML = `
       <div class="gpu-card-top">
         <span class="gpu-id">${esc(t.id)}</span>
         <span class="gpu-vram">${esc(t.vram)}</span>
@@ -251,14 +242,11 @@ function renderGpuGrid(snap: Snapshot) {
       <div class="gpu-name" title="${esc(t.label)}">${esc(t.label)}</div>
       <div class="gpu-meta">
         <span class="gpu-hrs">${esc(hrsTxt)}</span>
-        <span class="gpu-rate">${t.cu_per_hr > 0 ? `${t.cu_per_hr} CU/h` : '0 CU/h'}</span>
+        <span class="gpu-rate">${t.cu_per_hr} CU/hr</span>
       </div>
+      <div class="tier-bar"><div class="tier-bar-fill" style="width:${pct.toFixed(1)}%"></div></div>
     `;
-    btn.onclick = () => {
-      selectedGpu = t.id;
-      renderGpuGrid(snap);
-    };
-    grid.appendChild(btn);
+    grid.appendChild(card);
   }
 }
 
@@ -334,7 +322,7 @@ function renderActiveVmBanner(rows: WorkSession[]) {
 
     const bLogs = document.createElement('button');
     bLogs.className = 'sm';
-    bLogs.textContent = 'Logs & Console';
+    bLogs.textContent = 'Logs & Files';
     bLogs.onclick = () => { switchTab('sessions'); selectSession(r.name, true); };
 
     const bWeb = document.createElement('button');
@@ -505,7 +493,6 @@ function switchSubtab(st: string) {
     b.classList.toggle('active', (b as HTMLElement).dataset.st === st);
   });
   $('st-logs').style.display = st === 'logs' ? 'block' : 'none';
-  $('st-run').style.display = st === 'run' ? 'block' : 'none';
   $('st-files').style.display = st === 'files' ? 'block' : 'none';
   if (st === 'files' && selectedSession && selectedSessionActive) {
     loadVmFiles(selectedSession, vmFilesPath);
@@ -654,44 +641,6 @@ async function downloadVmFile(name: string, remotePath: string) {
   }
 }
 
-async function uploadToVm() {
-  if (!selectedSession || !selectedSessionActive) return;
-  const lp = ($('uploadLocalPath') as HTMLInputElement).value.trim();
-  if (!lp) { showBanner('Enter a local file path to upload.', 'err'); return; }
-  if (isDemo) { showBanner(`Demo mode — would upload ${lp} to ${vmFilesPath}`, 'ok'); return; }
-  showBanner(`Uploading ${lp} to ${vmFilesPath}...`, 'ok');
-  try {
-    const res = await app.callServerTool({ name: 'colab_upload_file', arguments: { name: selectedSession, local_path: lp, remote_dir: vmFilesPath } });
-    const sc = res?.structuredContent as { ok?: boolean; message?: string; snapshot?: Snapshot } | undefined;
-    if (sc?.snapshot) renderSnapshot(sc.snapshot);
-    showBanner(sc?.message || 'Uploaded', sc?.ok ? 'ok' : 'err');
-    if (sc?.ok) {
-      ($('uploadLocalPath') as HTMLInputElement).value = '';
-      loadVmFiles(selectedSession, vmFilesPath);
-    }
-  } catch (e) {
-    showBanner(`Upload failed: ${String(e)}`, 'err');
-  }
-}
-
-async function runLocalScript() {
-  if (!selectedSession || !selectedSessionActive) return;
-  const lp = ($('localScriptPath') as HTMLInputElement).value.trim();
-  if (!lp) { showBanner('Enter a local .py script path to run.', 'err'); return; }
-  if (isDemo) { showBanner(`Demo mode — would run ${lp} on ${selectedSession}`, 'ok'); return; }
-  const outEl = $('qrOut');
-  outEl.style.display = 'block';
-  outEl.textContent = `Running local script ${lp} on ${selectedSession}...`;
-  try {
-    const res = await app.callServerTool({ name: 'colab_run_local_script', arguments: { name: selectedSession, local_path: lp } });
-    const sc = res?.structuredContent as { ok?: boolean; output?: string; message?: string; snapshot?: Snapshot } | undefined;
-    outEl.textContent = sc?.output || sc?.message || '(no output)';
-    if (sc?.snapshot) renderSnapshot(sc.snapshot);
-  } catch (e) {
-    outEl.textContent = `Error: ${String(e)}`;
-  }
-}
-
 async function selectSession(name: string, isActive: boolean, autoProbeGpu = false, initialSubtab = 'logs') {
   selectedSession = name;
   selectedSessionActive = isActive;
@@ -703,7 +652,7 @@ async function selectSession(name: string, isActive: boolean, autoProbeGpu = fal
 
   $('inspTitle').textContent = name;
   $('inspSub').textContent = isActive
-    ? 'Live Colab GPU runtime · run Python/scripts, browse & download VM files, inspect live GPU'
+    ? 'Live Colab GPU runtime · inspect logs, live GPU telemetry, or download files to PC'
     : 'Completed session (cloud VM disk cleared on stop) · downloaded files remain on your PC above';
 
   $('inspSubtabs').style.display = isActive ? 'inline-flex' : 'none';
@@ -736,7 +685,6 @@ async function selectSession(name: string, isActive: boolean, autoProbeGpu = fal
     acts.appendChild(bDel);
   }
 
-  $('qrOut').style.display = 'none';
   $('inspGpuBox').style.display = 'none';
   $('inspLogs').innerHTML = `<div class="empty">Loading session history for ${esc(name)}...</div>`;
 
@@ -853,9 +801,6 @@ function applyUiSettings(s: UiSettings, cli?: CliSettings) {
 
   if (!appliedDefaults) {
     appliedDefaults = true;
-    selectedGpu = uiSettings.default_gpu || 'T4';
-    ($('fallbackChk') as HTMLInputElement).checked = !!uiSettings.default_fallback;
-    ($('highMemChk') as HTMLInputElement).checked = !!uiSettings.default_high_mem;
     logFilter = uiSettings.hide_ls_by_default ? 'work' : 'all';
     document.querySelectorAll('#logFilters .fpill').forEach((b) => {
       b.classList.toggle('active', (b as HTMLElement).dataset.filter === logFilter);
@@ -867,10 +812,7 @@ function applyUiSettings(s: UiSettings, cli?: CliSettings) {
   ($('setShowHeaderAuto') as HTMLInputElement).checked = !!uiSettings.show_auto_refresh_in_header;
   ($('setAnims') as HTMLInputElement).checked = !!uiSettings.animations;
   ($('setHideLs') as HTMLInputElement).checked = !!uiSettings.hide_ls_by_default;
-  ($('setDefGpu') as HTMLSelectElement).value = uiSettings.default_gpu || 'T4';
   ($('setShowTpus') as HTMLInputElement).checked = !!uiSettings.show_tpus;
-  ($('setDefFallback') as HTMLInputElement).checked = !!uiSettings.default_fallback;
-  ($('setDefHighMem') as HTMLInputElement).checked = !!uiSettings.default_high_mem;
   ($('setDownloadDir') as HTMLInputElement).value = uiSettings.download_dir || '';
 
   if (cli) {
@@ -903,10 +845,7 @@ async function saveSettings() {
     show_auto_refresh_in_header: ($('setShowHeaderAuto') as HTMLInputElement).checked,
     animations: ($('setAnims') as HTMLInputElement).checked,
     hide_ls_by_default: ($('setHideLs') as HTMLInputElement).checked,
-    default_gpu: ($('setDefGpu') as HTMLSelectElement).value,
     show_tpus: ($('setShowTpus') as HTMLInputElement).checked,
-    default_fallback: ($('setDefFallback') as HTMLInputElement).checked,
-    default_high_mem: ($('setDefHighMem') as HTMLInputElement).checked,
     download_dir: ($('setDownloadDir') as HTMLInputElement).value.trim() || undefined,
   };
   const nextCli = {
@@ -1032,33 +971,8 @@ function renderSnapshot(snap: Snapshot) {
   renderFullActivityFeed(snap.recent_activity || []);
 }
 
-const QUICK_RUN_PRESETS: Record<string, string> = {
-  smi: '# Diagnostic: nvidia-smi\nimport subprocess; print(subprocess.check_output(["nvidia-smi"], text=True))',
-  sys: '# Diagnostic: Disk & RAM\nimport subprocess; print(subprocess.check_output(["df", "-h", "/content"], text=True)); print(subprocess.check_output(["free", "-h"], text=True))',
-  torch: '# Diagnostic: GPU & PyTorch CUDA\nimport subprocess, torch\nprint("PyTorch:", torch.__version__, "| CUDA:", torch.cuda.is_available(), "| Device:", torch.cuda.get_device_name(0) if torch.cuda.is_available() else "None")\nprint(subprocess.check_output(["nvidia-smi", "--query-gpu=name,memory.used,memory.total,driver_version", "--format=csv,noheader"], text=True))',
-  env: '# Diagnostic: Python & Environment\nimport platform, sys, subprocess\nprint("Python:", sys.version.splitlines()[0], "| OS:", platform.platform())\nprint(subprocess.check_output([sys.executable, "-m", "pip", "list", "--format=columns"], text=True)[:1500])',
-};
-
-async function runQuickSnippet(code: string) {
-  if (!selectedSession || isDemo) return;
-  const outEl = $('qrOut');
-  outEl.style.display = 'block';
-  outEl.textContent = `Running on ${selectedSession}...`;
-  try {
-    const res = await app.callServerTool({
-      name: 'colab_exec_snippet',
-      arguments: { name: selectedSession, code },
-    });
-    const sc = res?.structuredContent as { ok?: boolean; output?: string; message?: string } | undefined;
-    outEl.textContent = sc?.output || sc?.message || '(no output)';
-  } catch (e) {
-    outEl.textContent = `Error: ${String(e)}`;
-  }
-}
-
 function setBusy(v: boolean) {
   busy = v;
-  ($('btnLaunch') as HTMLButtonElement).disabled = v;
   ($('btnStopAll') as HTMLButtonElement).disabled = v;
   ($('btnRefresh') as HTMLButtonElement).disabled = v;
 }
@@ -1076,32 +990,6 @@ async function refreshNow() {
     showBanner(`Refresh failed: ${String(e)}`, 'err');
   } finally {
     btn.classList.remove('spinning');
-  }
-}
-
-async function launchVm() {
-  if (isDemo) { showBanner('Demo mode — install the plugin in Antigravity to launch real VMs.', 'ok'); return; }
-  const name = ($('sessName') as HTMLInputElement).value.trim() || 'gpu-worker';
-  const highMem = ($('highMemChk') as HTMLInputElement).checked;
-  const fallback = ($('fallbackChk') as HTMLInputElement).checked;
-  setBusy(true);
-  showBanner(`Provisioning '${name}' on ${selectedGpu}${fallback ? ' (auto-fallback enabled)' : ''}...`, 'ok');
-  try {
-    const res = await app.callServerTool({
-      name: 'colab_start_session',
-      arguments: { name, gpu: selectedGpu, high_mem: highMem, fallback },
-    });
-    const sc = res?.structuredContent as { ok?: boolean; message?: string; snapshot?: Snapshot } | undefined;
-    if (sc?.snapshot) renderSnapshot(sc.snapshot);
-    showBanner(sc?.message || 'Done', sc?.ok ? 'ok' : 'err');
-    if (sc?.ok) {
-      switchTab('sessions');
-      await selectSession(name, true, false, 'run');
-    }
-  } catch (e) {
-    showBanner(`Launch error: ${String(e)}`, 'err');
-  } finally {
-    setBusy(false);
   }
 }
 
@@ -1246,7 +1134,6 @@ $('btnAllSessions').onclick = () => switchTab('sessions');
 $('btnAllActivity').onclick = () => switchTab('activity');
 $('btnRefresh').onclick = () => refreshNow();
 $('btnStopAll').onclick = () => stopAll();
-$('btnLaunch').onclick = () => launchVm();
 $('bannerClose').onclick = () => hideBanner();
 $('btnSettings').onclick = () => openSettingsDrawer();
 $('btnCloseDrawer').onclick = () => closeSettingsDrawer();
@@ -1277,26 +1164,14 @@ $('feedSearch').addEventListener('input', (e) => {
   if (latestSnap) renderFullActivityFeed(latestSnap.recent_activity || []);
 });
 
-$('btnQrRun').onclick = () => {
-  const v = ($('qrInput') as HTMLTextAreaElement).value.trim();
-  if (v) runQuickSnippet(v);
-};
-$('btnRunLocalScript').onclick = () => runLocalScript();
 $('btnVmRefresh').onclick = () => { if (selectedSession) loadVmFiles(selectedSession, vmFilesPath); };
 $('btnVmUp').onclick = () => {
   if (!selectedSession) return;
   const parent = vmFilesPath.replace(/\/+$/, '').split('/').slice(0, -1).join('/') || '/';
   loadVmFiles(selectedSession, parent);
 };
-$('btnVmUpload').onclick = () => uploadToVm();
 document.querySelectorAll('#inspSubtabs .subtab').forEach((el) => {
   (el as HTMLButtonElement).onclick = () => switchSubtab((el as HTMLElement).dataset.st || 'logs');
-});
-document.querySelectorAll('.qr-btn').forEach((el) => {
-  (el as HTMLButtonElement).onclick = () => {
-    const key = (el as HTMLElement).dataset.preset || '';
-    if (QUICK_RUN_PRESETS[key]) runQuickSnippet(QUICK_RUN_PRESETS[key]);
-  };
 });
 
 app.ontoolresult = (result) => {
@@ -1311,7 +1186,6 @@ app.onhostcontextchanged = (ctx) => {
 
 (async () => {
   if (isDemo) {
-    selectedGpu = 'G4';
     renderSnapshot(getDemoSnapshot());
     const tabParam = new URLSearchParams(window.location.search).get('tab');
     if (tabParam) switchTab(tabParam);

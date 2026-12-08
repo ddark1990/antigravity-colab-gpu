@@ -2,7 +2,7 @@
   "name": "colab-gpu",
   "displayName": "Colab GPU",
   "version": "1.0.0",
-  "description": "Native Antigravity MCP App dashboard & control panel for Google Colab NVIDIA GPUs and TPUs — monitor compute units, launch cloud runtimes with auto-fallback, run Python/scripts, browse & download VM files, and inspect logs.",
+  "description": "Native Antigravity MCP App dashboard for monitoring Google Colab NVIDIA GPUs & TPUs — track compute units, live burn rate, active agent/CLI runtimes, live nvidia-smi telemetry, execution logs, downloaded files, and one-click VM stop controls.",
   "logo": "assets/logo.svg",
   "suggestedPrompts": [
     "Open the Colab GPU dashboard and check my remaining compute units",

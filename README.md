@@ -12,10 +12,10 @@ A native, open-source **Google Antigravity MCP App plugin** for monitoring and c
 
 ## Screenshots
 
-### Overview, GPU Tier Picker & Live Billing Control
+### Overview, Compute Runway & Live Billing Guard
 ![Colab GPU Overview Dashboard](assets/preview-overview.png)
 
-### Master-Detail Sessions, Live GPU Telemetry & Quick-Run Console
+### Master-Detail Sessions, Live GPU Telemetry & Downloaded Files
 ![Colab GPU Session Inspector & Live Telemetry](assets/preview-sessions.png)
 
 ---
@@ -23,12 +23,12 @@ A native, open-source **Google Antigravity MCP App plugin** for monitoring and c
 ## Features
 
 - **Native Antigravity MCP App (`SEP-1865`):** Lives in both the **left sidebar (`Colab GPU`)** and the **side pane `+` menu**, adapting automatically to Antigravity's dark/light theme tokens.
-- **Live Compute Units & Burn Guard:** Polls `colab usage` & `colab sessions` every 15s with real-time burn rate (`CU/hr` + `CU/min`), live sparkline, and an emergency **Stop ALL VMs** kill switch.
-- **Visual GPU Tier Picker + Smart Auto-Fallback:** Clickable cards for `T4 (16 GB)`, `L4 (24 GB)`, `G4 RTX PRO 6000 Blackwell (96 GB)`, `A100 (80 GB)`, `H100 (80 GB)`, and `CPU` showing exact hours remaining from your live balance. Enable **Auto-Fallback** to automatically cascade down tiers when high-demand GPUs return HTTP `503`.
-- **Automatic Work History & Activity Feed:** Auto-syncs every active and completed session from `~/.config/colab-cli/history/*.jsonl` — showing duration, estimated compute units spent, script runs, and file uploads/downloads with exact file names, file sizes, and `remote ↔ local` paths.
-- **Click-to-Inspect Logs + Live `nvidia-smi` Probe + Quick-Run Console:** Inspect full ANSI-cleaned stdout/stderr and Python scripts with filter pills (`Work`, `Runs Only`, `Uploads & Downloads`, `Errors`, `All`), probe live VRAM/utilization/temperature/top processes on active VMs, or run 1-click diagnostics (`nvidia-smi`, `Disk & RAM`, `PyTorch CUDA`, `List /content`) and custom Python snippets directly from the dashboard.
-- **Bundled Agent Skill (`skills/colab-gpu/SKILL.md`):** Lets your Antigravity agents check balance via `colab_usage_summary` and tear down GPU sessions cleanly when jobs finish.
-- **Contributor Demo Mode (`?demo=1`):** Open `server/dashboard.html?demo=1` in any browser to preview and iterate on UI changes in 1 second without burning Colab compute units.
+- **Live Compute Units & Emergency Kill Switch:** Tracks `colab usage` & `colab sessions` with real-time burn rate (`CU/hr` + `CU/min`), live burn sparkline, per-tier hours remaining (`T4`, `L4`, `G4 RTX PRO 6000 96GB`, `A100`, `H100`, plus optional Google `V5E1`/`V6E1` TPUs), and 1-click **Stop VM** / **Stop ALL VMs** controls so idle agent runtimes never drain units.
+- **Automatic Session History & Saved-on-PC Files:** Auto-syncs active and completed runs from `~/.config/colab-cli/history/*.jsonl` — showing duration, estimated compute units burned, execution logs (ANSI-cleaned stdout/stderr & Python code), and a **Saved on Your PC** strip with 1-click **Open Folder** and **Copy Path** buttons.
+- **Live `nvidia-smi` Telemetry & VM File Downloads:** Click **Live GPU** on any active VM to inspect VRAM used/total, GPU utilization %, temperature, and running processes — or open **VM Files (`/content`)** to download outputs straight to your PC before stopping the VM.
+- **Slide-Over Settings (`⚙`):** Configure polling interval (`Off / 10s / 15s / 30s / 60s`), keep the header minimal, toggle TPU cards, set your default download folder, inspect/edit `google-colab-cli` `settings.json`, check for CLI updates, and clear completed session logs.
+- **Bundled Agent Skill (`skills/colab-gpu/SKILL.md`):** Teaches your Antigravity agents when to offload heavy compute to Colab GPUs, how to pick the right tier, and to always stop VMs cleanly when done.
+- **Contributor Demo Mode (`?demo=1`):** Open `server/dashboard.html?demo=1` in any browser to preview UI changes instantly without burning compute units.
 
 ---
 

@@ -239,26 +239,24 @@
   .card h2 { margin: 0; font-size: 13.5px; font-weight: 600; letter-spacing: -0.01em; color: var(--text); }
   .hint { font-size: 11.5px; color: var(--muted); }
 
-  /* Clean GPU Tier Selector Cards */
-  .gpu-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 9px; margin-bottom: 14px; }
+  /* Clean Read-Only Tier Capacity Cards */
+  .gpu-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 9px; }
   @media (max-width: 600px) { .gpu-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
   .gpu-card {
-    text-align: left; padding: 11px 12px; border-radius: 10px; cursor: pointer;
-    background: var(--bg); border: 1px solid var(--border); transition: all .15s ease;
+    text-align: left; padding: 12px 13px; border-radius: 10px;
+    background: var(--bg); border: 1px solid var(--border); transition: border-color .15s ease;
     display: flex; flex-direction: column; gap: 4px;
   }
-  .gpu-card:hover { border-color: var(--border-strong); background: var(--surface-2); }
-  .gpu-card.active {
-    background: var(--accent-soft); border-color: var(--accent-border);
-  }
+  .gpu-card:hover { border-color: var(--border-strong); }
   .gpu-card-top { display: flex; justify-content: space-between; align-items: center; width: 100%; }
   .gpu-id { font-size: 13px; font-weight: 600; color: var(--text); }
   .gpu-vram { font-size: 10.5px; font-weight: 500; color: var(--muted); padding: 1px 6px; border-radius: 5px; background: var(--surface-2); }
-  .gpu-card.active .gpu-vram { color: #93c5fd; background: rgba(59,130,246,0.18); }
   .gpu-name { font-size: 11px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; width: 100%; }
-  .gpu-meta { display: flex; justify-content: space-between; width: 100%; font-size: 11px; margin-top: 4px; font-variant-numeric: tabular-nums; }
-  .gpu-hrs { color: var(--text-soft); font-weight: 600; }
+  .gpu-meta { display: flex; justify-content: space-between; width: 100%; font-size: 11.5px; margin-top: 5px; font-variant-numeric: tabular-nums; }
+  .gpu-hrs { color: var(--text); font-weight: 600; }
   .gpu-rate { color: var(--muted); }
+  .tier-bar { width: 100%; height: 3px; border-radius: 999px; background: var(--surface-2); margin-top: 5px; overflow: hidden; }
+  .tier-bar-fill { height: 100%; border-radius: 999px; background: var(--accent); opacity: .75; }
 
   .launch-row {
     display: flex; gap: 10px; align-items: center; flex-wrap: wrap;
@@ -488,7 +486,7 @@
   <!-- Segmented Navigation -->
   <nav class="nav-bar">
     <div class="tabs" role="tablist">
-      <button class="tab active" data-tab="overview">Overview &amp; Launch</button>
+      <button class="tab active" data-tab="overview">Overview</button>
       <button class="tab" data-tab="sessions">Sessions &amp; Logs <span class="tab-count" id="cntSessions">0</span></button>
       <button class="tab" data-tab="activity">Activity Feed <span class="tab-count" id="cntActivity">0</span></button>
     </div>
@@ -509,21 +507,10 @@
       <div>
         <div class="card">
           <div class="card-head">
-            <h2>Launch a Cloud GPU Runtime</h2>
-            <span class="hint">Pick hardware, name your session, and launch into the live workspace</span>
+            <h2>Compute Runway by Accelerator</h2>
+            <span class="hint">Estimated hours your current CU balance covers per tier</span>
           </div>
           <div class="gpu-grid" id="gpuGrid"></div>
-          <div style="padding-top:12px;border-top:1px solid var(--border);display:flex;gap:12px;align-items:flex-end;flex-wrap:wrap">
-            <label class="field" style="flex:1;min-width:170px">
-              <span class="field-lbl">Session Name</span>
-              <input type="text" id="sessName" value="gpu-worker" placeholder="e.g. ml-train or eval-run" style="width:100%">
-            </label>
-            <div style="display:flex;gap:12px;align-items:center;padding-bottom:6px;flex-wrap:wrap">
-              <label class="chk" title="Request 51 GB+ RAM where supported"><input type="checkbox" id="highMemChk"> High-RAM</label>
-              <label class="chk" title="Automatically cascade down to the next available NVIDIA GPU if requested tier returns 503"><input type="checkbox" id="fallbackChk" checked> Auto-Fallback</label>
-            </div>
-            <button id="btnLaunch" class="primary" style="margin-left:auto">Launch Cloud GPU</button>
-          </div>
         </div>
 
         <div class="card" style="margin-bottom:0">
@@ -581,7 +568,6 @@
         <!-- Workspace Subtabs (shown when a session is LIVE) -->
         <div id="inspSubtabs" class="subtabs" style="display:none">
           <button class="subtab active" data-st="logs">Logs &amp; History</button>
-          <button class="subtab" data-st="run">Run Code &amp; Scripts</button>
           <button class="subtab" data-st="files">VM Files (/content)</button>
         </div>
 
@@ -599,35 +585,7 @@
           <div class="log-list" id="inspLogs"><div class="empty">Select any session on the left to inspect its logs and downloaded files.</div></div>
         </div>
 
-        <!-- Subtab B: Run Code & Local Scripts (Live VM) -->
-        <div id="st-run" style="display:none">
-          <div class="qr-box">
-            <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px;align-items:center">
-              <span class="field-lbl" style="margin-right:2px">1-Click Diagnostics:</span>
-              <button class="sm qr-btn" data-preset="smi">nvidia-smi</button>
-              <button class="sm qr-btn" data-preset="sys">Disk &amp; RAM</button>
-              <button class="sm qr-btn" data-preset="torch">PyTorch CUDA</button>
-              <button class="sm qr-btn" data-preset="env">Python &amp; Packages</button>
-            </div>
-            <label class="field" style="margin-bottom:8px">
-              <span class="field-lbl">Python Snippet to Run on Colab GPU</span>
-              <textarea id="qrInput" rows="4" placeholder="import torch&#10;print('GPU:', torch.cuda.get_device_name(0))"></textarea>
-            </label>
-            <div style="display:flex;justify-content:flex-end;margin-bottom:12px">
-              <button id="btnQrRun" class="primary sm">Run Python on GPU</button>
-            </div>
-            <div style="padding-top:10px;border-top:1px solid var(--border)">
-              <span class="field-lbl" style="display:block;margin-bottom:5px">Or Run a Local <code>.py</code> Script File From Your PC</span>
-              <div style="display:flex;gap:6px">
-                <input type="text" id="localScriptPath" style="flex:1" placeholder="e.g. C:\path\to\my_script.py">
-                <button id="btnRunLocalScript" class="sm">Run Local File</button>
-              </div>
-            </div>
-            <pre id="qrOut" class="log-pre" style="display:none"></pre>
-          </div>
-        </div>
-
-        <!-- Subtab C: Live VM File Browser (/content) -->
+        <!-- Subtab B: Live VM File Browser (/content) -->
         <div id="st-files" style="display:none">
           <div class="qr-box">
             <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:10px">
@@ -640,14 +598,7 @@
                 <button id="btnVmRefresh" class="sm">Refresh</button>
               </div>
             </div>
-            <div style="margin-bottom:10px">
-              <span class="field-lbl" style="display:block;margin-bottom:4px">Upload a Local File From Your PC Into This VM Folder</span>
-              <div style="display:flex;gap:6px">
-                <input type="text" id="uploadLocalPath" style="flex:1" placeholder="Full path on your PC (e.g. C:\Users\...\data.zip)">
-                <button id="btnVmUpload" class="sm">Upload to VM</button>
-              </div>
-            </div>
-            <div id="vmFilesList" class="feed"><div class="empty">Click Refresh to list files on this VM.</div></div>
+            <div id="vmFilesList" class="feed"><div class="empty">Click Refresh to list files currently on this VM.</div></div>
           </div>
         </div>
       </div>
@@ -723,53 +674,21 @@
         </div>
         <label class="sw"><input type="checkbox" id="setHideLs" checked><span class="sw-track"></span></label>
       </div>
-      <div class="set-row" style="flex-direction:column;align-items:stretch;gap:6px">
-        <div class="set-row-info">
-          <span class="set-row-label">Default Download Folder</span>
-          <span class="set-row-sub">Where 1-click VM downloads are saved on your PC</span>
-        </div>
-        <input type="text" id="setDownloadDir" style="width:100%" placeholder="~/Downloads/colab-gpu">
-      </div>
-    </div>
-
     <div class="set-group">
-      <div class="set-title">Runtime Launcher Defaults</div>
-      <div class="set-row">
-        <div class="set-row-info">
-          <span class="set-row-label">Default accelerator</span>
-          <span class="set-row-sub">Pre-selected tier when dashboard opens</span>
-        </div>
-        <select id="setDefGpu">
-          <option value="T4">T4 (16 GB)</option>
-          <option value="L4">L4 (24 GB)</option>
-          <option value="G4">G4 Blackwell (96 GB)</option>
-          <option value="A100">A100 (80 GB)</option>
-          <option value="H100">H100 (80 GB)</option>
-          <option value="V5E1">TPU v5e-1</option>
-          <option value="V6E1">TPU v6e-1</option>
-          <option value="CPU">CPU</option>
-        </select>
-      </div>
+      <div class="set-title">Display &amp; Downloads</div>
       <div class="set-row">
         <div class="set-row-info">
           <span class="set-row-label">Show Google TPU tiers</span>
-          <span class="set-row-sub">Display V5E1 &amp; V6E1 TPU cards in launcher</span>
+          <span class="set-row-sub">Include V5E1 &amp; V6E1 TPU runway cards in Overview</span>
         </div>
         <label class="sw"><input type="checkbox" id="setShowTpus"><span class="sw-track"></span></label>
       </div>
-      <div class="set-row">
+      <div class="set-row" style="flex-direction:column;align-items:stretch;gap:6px">
         <div class="set-row-info">
-          <span class="set-row-label">Auto-Fallback by default</span>
-          <span class="set-row-sub">Cascade GPU tiers automatically on 503</span>
+          <span class="set-row-label">Default Download Folder</span>
+          <span class="set-row-sub">Where 1-click VM file downloads are saved on your PC</span>
         </div>
-        <label class="sw"><input type="checkbox" id="setDefFallback" checked><span class="sw-track"></span></label>
-      </div>
-      <div class="set-row">
-        <div class="set-row-info">
-          <span class="set-row-label">High-RAM by default</span>
-          <span class="set-row-sub">Request 51 GB+ RAM where supported</span>
-        </div>
-        <label class="sw"><input type="checkbox" id="setDefHighMem"><span class="sw-track"></span></label>
+        <input type="text" id="setDownloadDir" style="width:100%" placeholder="~/Downloads/colab-gpu">
       </div>
     </div>
 

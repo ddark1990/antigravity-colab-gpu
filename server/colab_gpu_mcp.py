@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
-"""Antigravity MCP App server for Google Colab NVIDIA GPU monitoring & control.
+"""Antigravity MCP App server for Google Colab NVIDIA GPU monitoring & cost control.
 
 Exposes:
   - `open_colab_dashboard` (side pane + global sidebar MCP App entrypoint)
-  - `colab_usage_summary` (model-callable usage & session check)
-  - App-only tools (`colab_get_status`, `colab_start_session`, `colab_stop_session`,
-    `colab_stop_all`, `colab_session_url`, `colab_get_session_log`, `colab_probe_gpu`)
-    for live GUI interactivity, full session work history, log inspection, and GPU telemetry.
+  - `colab_usage_summary` (model-callable usage & active VM check)
+  - App-only monitoring & safety tools (`colab_get_status`, `colab_get_session_log`,
+    `colab_probe_gpu`, `colab_list_files`, `colab_download_file`, `colab_open_local`,
+    `colab_stop_session`, `colab_stop_all`, `colab_session_url`,
+    `colab_save_settings`, `colab_check_update`, `colab_clear_history`).
 """
 from __future__ import annotations
 
@@ -48,9 +49,6 @@ TPU_TIERS = {"V5E1", "V6E1"}
 DEFAULT_UI_SETTINGS: dict[str, Any] = {
     "auto_refresh_sec": 15,
     "show_auto_refresh_in_header": False,
-    "default_gpu": "T4",
-    "default_fallback": True,
-    "default_high_mem": False,
     "show_tpus": False,
     "hide_ls_by_default": True,
     "animations": True,
@@ -117,11 +115,9 @@ def _save_ui_settings(patch: dict[str, Any]) -> dict[str, Any]:
             cfg["auto_refresh_sec"] = v if v in (0, 10, 15, 30, 60) else 15
         except Exception:
             pass
-    if "default_gpu" in patch and str(patch["default_gpu"]).upper() in ALLOWED_GPUS:
-        cfg["default_gpu"] = str(patch["default_gpu"]).upper()
     if "download_dir" in patch and str(patch["download_dir"]).strip():
         cfg["download_dir"] = str(patch["download_dir"]).strip()
-    for bk in ("show_auto_refresh_in_header", "default_fallback", "default_high_mem", "show_tpus", "hide_ls_by_default", "animations"):
+    for bk in ("show_auto_refresh_in_header", "show_tpus", "hide_ls_by_default", "animations"):
         if bk in patch:
             cfg[bk] = bool(patch[bk])
     fp = _colab_config_dir() / "antigravity-ui.json"
@@ -855,113 +851,6 @@ def colab_probe_gpu(name: str) -> CallToolResult:
         )
 
 
-@mcp.tool(name="colab_exec_snippet", meta=APP_ONLY_META)
-def colab_exec_snippet(name: str, code: str) -> CallToolResult:
-    """App-only helper: execute a quick Python diagnostic snippet on an active Colab VM."""
-    clean = name.strip()
-    if not SESSION_NAME_RE.match(clean):
-        return CallToolResult(
-            content=[TextContent(type="text", text="Invalid session name")],
-            structuredContent={"ok": False, "message": "Invalid session name"},
-        )
-    snippet = code.strip()
-    if not snippet:
-        return CallToolResult(
-            content=[TextContent(type="text", text="Empty command")],
-            structuredContent={"ok": False, "message": "Provide a Python snippet to run."},
-        )
-    exe = _find_colab_exe()
-    if not exe:
-        return CallToolResult(
-            content=[TextContent(type="text", text="colab CLI missing")],
-            structuredContent={"ok": False, "message": "google-colab-cli not installed"},
-        )
-    try:
-        r = subprocess.run(
-            [exe, "exec", "-s", clean, "--timeout", "45"],
-            input=snippet,
-            capture_output=True,
-            text=True,
-            timeout=50,
-        )
-        out = _strip_ansi("\n".join(p for p in (r.stdout.strip(), r.stderr.strip()) if p))
-        return CallToolResult(
-            content=[TextContent(type="text", text=out or ("Done" if r.returncode == 0 else "Failed"))],
-            structuredContent={"ok": r.returncode == 0, "output": out[:8000], "session": clean},
-        )
-    except subprocess.TimeoutExpired:
-        return CallToolResult(
-            content=[TextContent(type="text", text="Timed out after 45s")],
-            structuredContent={"ok": False, "output": "Command timed out after 45s.", "session": clean},
-        )
-    except Exception as exc:
-        return CallToolResult(
-            content=[TextContent(type="text", text=str(exc))],
-            structuredContent={"ok": False, "output": str(exc), "session": clean},
-        )
-
-
-@mcp.tool(name="colab_start_session", meta=APP_ONLY_META)
-def colab_start_session(name: str = "gpu-worker", gpu: str = "T4", high_mem: bool = False, fallback: bool = False) -> CallToolResult:
-    """App-only action: provision a new Colab GPU or CPU runtime (with optional auto-fallback across tiers)."""
-    clean_name = name.strip()
-    if not SESSION_NAME_RE.match(clean_name):
-        return CallToolResult(
-            content=[TextContent(type="text", text="Invalid session name.")],
-            structuredContent={"ok": False, "message": "Session name must be 1–32 alphanumeric/dash/underscore characters."},
-        )
-    gpu_u = gpu.strip().upper()
-    if gpu_u not in ALLOWED_GPUS:
-        return CallToolResult(
-            content=[TextContent(type="text", text="Unsupported GPU.")],
-            structuredContent={"ok": False, "message": f"Unsupported GPU '{gpu}'. Choose one of {sorted(ALLOWED_GPUS)}."},
-        )
-
-    cascade = [gpu_u]
-    if fallback and gpu_u not in ("CPU", *TPU_TIERS):
-        order = ["H100", "G4", "A100", "L4", "T4"]
-        if gpu_u in order:
-            cascade = order[order.index(gpu_u):]
-
-    tried: list[str] = []
-    last_out = ""
-    chosen = gpu_u
-    ok = False
-    for tier in cascade:
-        tried.append(tier)
-        args = ["new", "-s", clean_name]
-        if tier in TPU_TIERS:
-            args += ["--tpu", tier]
-        elif tier != "CPU":
-            args += ["--gpu", tier]
-        if high_mem and tier not in ("L4", *TPU_TIERS):
-            args.append("--high-mem")
-        rc, out = _run_colab(*args, timeout=45)
-        last_out = out
-        if rc == 0:
-            ok = True
-            chosen = tier
-            break
-
-    snap = _collect_snapshot()
-    if ok:
-        msg = (
-            f"Provisioned '{clean_name}' on {chosen}"
-            + (f" (auto-fallback from {gpu_u})" if chosen != gpu_u else "")
-        )
-    else:
-        msg = f"Failed after trying {' → '.join(tried)}: {last_out or 'capacity unavailable'}"
-    return CallToolResult(
-        content=[TextContent(type="text", text=msg)],
-        structuredContent={
-            "ok": ok,
-            "gpu": chosen if ok else None,
-            "message": msg,
-            "snapshot": snap,
-        },
-    )
-
-
 @mcp.tool(name="colab_stop_session", meta=APP_ONLY_META)
 def colab_stop_session(name: str) -> CallToolResult:
     """App-only action: stop a single Colab runtime to stop CU burn."""
@@ -1156,56 +1045,6 @@ def colab_download_file(name: str, remote_path: str, local_dir: str = "") -> Cal
             "message": msg,
             "snapshot": snap,
         },
-    )
-
-
-@mcp.tool(name="colab_upload_file", meta=APP_ONLY_META)
-def colab_upload_file(name: str, local_path: str, remote_dir: str = "/content") -> CallToolResult:
-    """App-only action: upload a local file from the user's PC onto an active Colab VM."""
-    clean = name.strip()
-    lp = Path(local_path.strip().strip('"'))
-    if not SESSION_NAME_RE.match(clean):
-        return CallToolResult(
-            content=[TextContent(type="text", text="Invalid session name")],
-            structuredContent={"ok": False, "message": "Invalid session name"},
-        )
-    if not lp.is_file():
-        return CallToolResult(
-            content=[TextContent(type="text", text=f"File not found: {lp}")],
-            structuredContent={"ok": False, "message": f"Local file not found: {lp}"},
-        )
-    rdir = (remote_dir or "/content").strip().rstrip("/") or "/content"
-    rpath = f"{rdir}/{lp.name}"
-    rc, out = _run_colab("upload", "-s", clean, str(lp), rpath, timeout=180)
-    snap = _collect_snapshot()
-    msg = f"Uploaded {lp.name} → {rpath}" if rc == 0 else (out or "Upload failed")
-    return CallToolResult(
-        content=[TextContent(type="text", text=msg)],
-        structuredContent={"ok": rc == 0, "remote_path": rpath, "message": msg, "snapshot": snap},
-    )
-
-
-@mcp.tool(name="colab_run_local_script", meta=APP_ONLY_META)
-def colab_run_local_script(name: str, local_path: str) -> CallToolResult:
-    """App-only action: execute a local .py script file directly on an active Colab VM."""
-    clean = name.strip()
-    lp = Path(local_path.strip().strip('"'))
-    if not SESSION_NAME_RE.match(clean):
-        return CallToolResult(
-            content=[TextContent(type="text", text="Invalid session name")],
-            structuredContent={"ok": False, "message": "Invalid session name"},
-        )
-    if not lp.is_file():
-        return CallToolResult(
-            content=[TextContent(type="text", text=f"Script not found: {lp}")],
-            structuredContent={"ok": False, "message": f"Local script not found: {lp}"},
-        )
-    rc, out = _run_colab("exec", "-s", clean, "--timeout", "180", "-f", str(lp), timeout=190)
-    snap = _collect_snapshot()
-    clean_out = _strip_ansi(out)
-    return CallToolResult(
-        content=[TextContent(type="text", text=clean_out[:800] or ("Done" if rc == 0 else "Failed"))],
-        structuredContent={"ok": rc == 0, "output": clean_out[:12000], "message": f"Ran {lp.name}", "snapshot": snap},
     )
 
 
