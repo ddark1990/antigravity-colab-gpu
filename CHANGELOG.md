@@ -1,8 +1,8 @@
 # Changelog
 
 ## v1.0.0 — 2026-12-07
-- **Full UI Redesign:** Clean 3-tab flagship layout (**Overview & Launch**, **Sessions & Logs**, **Activity Feed**), 4 hero KPI cards with crisp SVG icons, clickable visual NVIDIA GPU tier cards with per-tier hours remaining, and a live-billing Active VM control banner.
-- **Smart Auto-Fallback Launch:** Automatically cascades across NVIDIA GPU tiers (`H100 → G4 → A100 → L4 → T4`) when a requested tier returns `503` congestion.
-- **Automatic Session Work History & Exact File Transfer Details:** Auto-parses `~/.config/colab-cli/history/*.jsonl` with exact file names, file sizes, `remote ↔ local` paths, human-readable pipeline step titles, and smart filtering (`Work`, `Runs Only`, `Uploads & Downloads`, `Errors`, `All Events`).
-- **Live GPU Telemetry & Quick-Run Console:** Probe real-time `nvidia-smi` (VRAM, GPU utilization %, temperature, top processes) and run 1-click diagnostics or custom Python snippets on active VMs right inside Antigravity.
-- **Contributor Demo Mode (`?demo=1`):** Preview the full UI in any browser without Colab auth or compute-unit burn.
+- **Pure GPU Monitor & Cost-Control Cockpit:** Clean 3-tab monochrome layout (**Overview**, **Sessions & Logs**, **Activity Feed**), custom vector plugin icon (`assets/logo.svg`), 4 hero KPI cards, read-only Compute Runway cards with active-tier highlights, and a live-billing Active VM guard with 1-click **Stop VM** / **Stop ALL VMs**.
+- **Live GPU, VRAM, System RAM & `/content` Disk Telemetry:** Real-time `nvidia-smi` (GPU %, VRAM, temp, power), RAM & `/content` disk headroom bars, top processes, graceful **Kernel BUSY** detection while long jobs run, and passive **Idle-Burn Warning** badges with configurable threshold (`5 / 10 / 15 / 30 min`).
+- **90-Day FIFO Rollover & Expiry Tracker:** Tracks oldest-first monthly grants or exact user-logged grant dates with a **"Use-It-or-Lose-It" daily burn pace** callout when units expire within 30 days.
+- **Compute Spend Rollup & Account Health:** Live **Today / Last 7 Days / Last 30 Days** + per-GPU tier spend summary, signed-in Google account & OAuth expiry pill (`colab whoami`), and collapsible **Latest Output Tail** previews on active VM cards.
+- **Session History, Log Inspector & VM File Downloads:** Auto-parses `~/.config/colab-cli/history/*.jsonl` with exact file sizes, `remote ↔ local` paths, `/content` VM file browser + 1-click downloads to PC, **Saved on Your PC** strip, and `?demo=1` contributor preview mode.
