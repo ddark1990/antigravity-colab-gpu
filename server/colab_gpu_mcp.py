@@ -23,7 +23,7 @@ from pathlib import Path
 from typing import Any
 
 from fastmcp import FastMCP
-from mcp.types import CallToolResult, TextContent
+from mcp.types import CallToolResult, TextContent, ToolAnnotations
 
 APP_URI = "ui://colab-gpu/dashboard.html"
 SERVER_DIR = Path(__file__).resolve().parent
@@ -1014,9 +1014,19 @@ def dashboard_html() -> str:
     return path.read_text(encoding="utf-8")
 
 
-@mcp.tool(name="open_colab_dashboard", title="Colab GPU", meta=PANE_META)
+@mcp.tool(
+    name="open_colab_dashboard",
+    title="Colab GPU",
+    meta=PANE_META,
+    annotations=ToolAnnotations(
+        readOnlyHint=True,
+        destructiveHint=False,
+        idempotentHint=True,
+        openWorldHint=True,
+    ),
+)
 def open_colab_dashboard() -> CallToolResult:
-    """Open the interactive Google Colab NVIDIA GPU & Compute Units dashboard."""
+    """Open the interactive Google Colab NVIDIA GPU & Compute Units dashboard by querying local colab CLI status."""
     snap = _collect_snapshot()
     return CallToolResult(
         content=[TextContent(type="text", text=_summary_text(snap))],
@@ -1024,9 +1034,18 @@ def open_colab_dashboard() -> CallToolResult:
     )
 
 
-@mcp.tool(name="colab_usage_summary", title="Check Colab GPU Usage")
+@mcp.tool(
+    name="colab_usage_summary",
+    title="Check Colab GPU Usage",
+    annotations=ToolAnnotations(
+        readOnlyHint=True,
+        destructiveHint=False,
+        idempotentHint=True,
+        openWorldHint=True,
+    ),
+)
 def colab_usage_summary() -> CallToolResult:
-    """Return current Google Colab compute-unit balance, burn rate, active VMs, and recent logged sessions."""
+    """Return current Google Colab compute-unit balance, burn rate, active VMs, and recent logged sessions via the colab CLI."""
     snap = _collect_snapshot()
     return CallToolResult(
         content=[TextContent(type="text", text=_summary_text(snap))],
@@ -1034,9 +1053,18 @@ def colab_usage_summary() -> CallToolResult:
     )
 
 
-@mcp.tool(name="colab_get_status", meta=APP_ONLY_META)
+@mcp.tool(
+    name="colab_get_status",
+    meta=APP_ONLY_META,
+    annotations=ToolAnnotations(
+        readOnlyHint=True,
+        destructiveHint=False,
+        idempotentHint=True,
+        openWorldHint=True,
+    ),
+)
 def colab_get_status() -> CallToolResult:
-    """App-only live refresh endpoint for the Colab GPU dashboard."""
+    """App-only live refresh endpoint for the Colab GPU dashboard; queries local colab CLI status and history."""
     snap = _collect_snapshot()
     return CallToolResult(
         content=[TextContent(type="text", text="ok")],
@@ -1044,9 +1072,18 @@ def colab_get_status() -> CallToolResult:
     )
 
 
-@mcp.tool(name="colab_get_session_log", meta=APP_ONLY_META)
+@mcp.tool(
+    name="colab_get_session_log",
+    meta=APP_ONLY_META,
+    annotations=ToolAnnotations(
+        readOnlyHint=True,
+        destructiveHint=False,
+        idempotentHint=True,
+        openWorldHint=False,
+    ),
+)
 def colab_get_session_log(name: str, limit: int = 40) -> CallToolResult:
-    """App-only inspector: return execution & file-transfer history for a Colab session."""
+    """App-only inspector: read local JSONL execution & file-transfer history for a Colab session."""
     clean = name.strip()
     if not SESSION_NAME_RE.match(clean):
         return CallToolResult(
@@ -1060,9 +1097,18 @@ def colab_get_session_log(name: str, limit: int = 40) -> CallToolResult:
     )
 
 
-@mcp.tool(name="colab_probe_gpu", meta=APP_ONLY_META)
+@mcp.tool(
+    name="colab_probe_gpu",
+    meta=APP_ONLY_META,
+    annotations=ToolAnnotations(
+        readOnlyHint=True,
+        destructiveHint=False,
+        idempotentHint=True,
+        openWorldHint=True,
+    ),
+)
 def colab_probe_gpu(name: str) -> CallToolResult:
-    """App-only telemetry: probe live GPU util, VRAM, temp, power, system RAM, /content disk & top processes."""
+    """App-only telemetry: execute a read-only probe via `colab exec` on an active Colab VM to inspect GPU util, VRAM, temp, power, RAM, /content disk & top processes."""
     clean = name.strip()
     if not SESSION_NAME_RE.match(clean):
         return CallToolResult(
@@ -1163,9 +1209,18 @@ def colab_probe_gpu(name: str) -> CallToolResult:
         )
 
 
-@mcp.tool(name="colab_stop_session", meta=APP_ONLY_META)
+@mcp.tool(
+    name="colab_stop_session",
+    meta=APP_ONLY_META,
+    annotations=ToolAnnotations(
+        readOnlyHint=False,
+        destructiveHint=True,
+        idempotentHint=True,
+        openWorldHint=True,
+    ),
+)
 def colab_stop_session(name: str) -> CallToolResult:
-    """App-only action: stop a single Colab runtime to stop CU burn."""
+    """App-only destructive action: execute `colab stop -s <name>` to terminate a single Colab runtime and stop CU burn."""
     clean_name = name.strip()
     if not clean_name:
         return CallToolResult(
@@ -1184,9 +1239,18 @@ def colab_stop_session(name: str) -> CallToolResult:
     )
 
 
-@mcp.tool(name="colab_stop_all", meta=APP_ONLY_META)
+@mcp.tool(
+    name="colab_stop_all",
+    meta=APP_ONLY_META,
+    annotations=ToolAnnotations(
+        readOnlyHint=False,
+        destructiveHint=True,
+        idempotentHint=True,
+        openWorldHint=True,
+    ),
+)
 def colab_stop_all() -> CallToolResult:
-    """App-only kill switch: stop every active Colab runtime immediately."""
+    """App-only destructive kill switch: execute `colab stop --all` to terminate every active Colab runtime immediately."""
     rc, out = _run_colab("stop", "--all", timeout=30)
     snap = _collect_snapshot()
     return CallToolResult(
@@ -1199,9 +1263,18 @@ def colab_stop_all() -> CallToolResult:
     )
 
 
-@mcp.tool(name="colab_session_url", meta=APP_ONLY_META)
+@mcp.tool(
+    name="colab_session_url",
+    meta=APP_ONLY_META,
+    annotations=ToolAnnotations(
+        readOnlyHint=True,
+        destructiveHint=False,
+        idempotentHint=True,
+        openWorldHint=True,
+    ),
+)
 def colab_session_url(name: str) -> CallToolResult:
-    """App-only helper: return the Colab web URL attached to an active CLI session."""
+    """App-only helper: execute `colab url -s <name>` to retrieve the Colab web URL attached to an active CLI session."""
     rc, out = _run_colab("url", "-s", name.strip(), timeout=15)
     url = ""
     for tok in out.split():
@@ -1214,9 +1287,18 @@ def colab_session_url(name: str) -> CallToolResult:
     )
 
 
-@mcp.tool(name="colab_save_settings", meta=APP_ONLY_META)
+@mcp.tool(
+    name="colab_save_settings",
+    meta=APP_ONLY_META,
+    annotations=ToolAnnotations(
+        readOnlyHint=False,
+        destructiveHint=False,
+        idempotentHint=True,
+        openWorldHint=False,
+    ),
+)
 def colab_save_settings(ui_settings: dict[str, Any] | None = None, cli_settings: dict[str, Any] | None = None) -> CallToolResult:
-    """App-only action: persist dashboard UX preferences and google-colab-cli settings.json options."""
+    """App-only action: write dashboard UX preferences and local google-colab-cli settings.json options to disk."""
     if ui_settings:
         _save_ui_settings(ui_settings)
     if cli_settings:
@@ -1228,9 +1310,18 @@ def colab_save_settings(ui_settings: dict[str, Any] | None = None, cli_settings:
     )
 
 
-@mcp.tool(name="colab_check_update", meta=APP_ONLY_META)
+@mcp.tool(
+    name="colab_check_update",
+    meta=APP_ONLY_META,
+    annotations=ToolAnnotations(
+        readOnlyHint=True,
+        destructiveHint=False,
+        idempotentHint=True,
+        openWorldHint=True,
+    ),
+)
 def colab_check_update() -> CallToolResult:
-    """App-only helper: check PyPI for google-colab-cli updates."""
+    """App-only helper: execute local `colab update` CLI subprocess to query PyPI for newer google-colab-cli releases (does not install)."""
     rc, out = _run_colab("update", timeout=20)
     return CallToolResult(
         content=[TextContent(type="text", text=out or "Checked")],
@@ -1238,9 +1329,18 @@ def colab_check_update() -> CallToolResult:
     )
 
 
-@mcp.tool(name="colab_clear_history", meta=APP_ONLY_META)
+@mcp.tool(
+    name="colab_clear_history",
+    meta=APP_ONLY_META,
+    annotations=ToolAnnotations(
+        readOnlyHint=False,
+        destructiveHint=True,
+        idempotentHint=True,
+        openWorldHint=False,
+    ),
+)
 def colab_clear_history(session: str = "") -> CallToolResult:
-    """App-only maintenance: remove completed session history logs (never removes active sessions)."""
+    """App-only destructive maintenance: delete completed local session history JSONL files from disk (never removes active sessions)."""
     snap_pre = _collect_snapshot()
     active_names = {s["name"] for s in snap_pre.get("sessions", [])}
     hdir = _colab_history_dir()
@@ -1275,9 +1375,18 @@ def colab_clear_history(session: str = "") -> CallToolResult:
     )
 
 
-@mcp.tool(name="colab_list_files", meta=APP_ONLY_META)
+@mcp.tool(
+    name="colab_list_files",
+    meta=APP_ONLY_META,
+    annotations=ToolAnnotations(
+        readOnlyHint=True,
+        destructiveHint=False,
+        idempotentHint=True,
+        openWorldHint=True,
+    ),
+)
 def colab_list_files(name: str, path: str = "/content") -> CallToolResult:
-    """App-only file browser: list files and folders on an active Colab VM."""
+    """App-only file browser: execute a read-only directory scan via `colab exec` on an active Colab VM to list files and folders."""
     clean = name.strip()
     if not SESSION_NAME_RE.match(clean):
         return CallToolResult(
@@ -1330,9 +1439,18 @@ def colab_list_files(name: str, path: str = "/content") -> CallToolResult:
         )
 
 
-@mcp.tool(name="colab_download_file", meta=APP_ONLY_META)
+@mcp.tool(
+    name="colab_download_file",
+    meta=APP_ONLY_META,
+    annotations=ToolAnnotations(
+        readOnlyHint=False,
+        destructiveHint=False,
+        idempotentHint=True,
+        openWorldHint=True,
+    ),
+)
 def colab_download_file(name: str, remote_path: str, local_dir: str = "") -> CallToolResult:
-    """App-only action: download a file from an active Colab VM onto the user's PC."""
+    """App-only action: execute `colab download` to copy a file from an active Colab VM and write it to local disk."""
     clean = name.strip()
     rpath = remote_path.strip()
     if not SESSION_NAME_RE.match(clean) or not rpath:
@@ -1360,9 +1478,18 @@ def colab_download_file(name: str, remote_path: str, local_dir: str = "") -> Cal
     )
 
 
-@mcp.tool(name="colab_open_local", meta=APP_ONLY_META)
+@mcp.tool(
+    name="colab_open_local",
+    meta=APP_ONLY_META,
+    annotations=ToolAnnotations(
+        readOnlyHint=True,
+        destructiveHint=False,
+        idempotentHint=True,
+        openWorldHint=False,
+    ),
+)
 def colab_open_local(path: str) -> CallToolResult:
-    """App-only helper: reveal a downloaded local file or folder in the OS file explorer."""
+    """App-only helper: launch the OS file explorer (Explorer/Finder/xdg-open) to reveal a downloaded local file or folder."""
     p = Path(path.strip().strip('"'))
     if not p.exists():
         # Fall back to parent folder if file was moved/cleaned

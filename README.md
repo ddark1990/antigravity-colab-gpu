@@ -3,6 +3,7 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-22d3ee.svg)](LICENSE)
 [![Antigravity MCP App](https://img.shields.io/badge/Antigravity-MCP%20App%20(SEP--1865)-76b900.svg)](plugin.json)
 [![Release](https://img.shields.io/badge/release-v1.0.0-brightgreen.svg)](https://github.com/ddark1990/antigravity-colab-gpu/releases)
+[![M8ven Verified](https://m8ven.ai/badge/mcp/ddark1990/antigravity-colab-gpu?variant=verified)](https://m8ven.ai/mcp/ddark1990/antigravity-colab-gpu?s=readme)
 
 A native, open-source **Google Antigravity MCP App plugin** for **monitoring Google Colab NVIDIA GPUs, compute units, live hardware telemetry, job logs, and spend** (`T4`, `L4`, `G4 RTX PRO 6000 96GB Blackwell`, `A100`, `H100`, plus optional Google TPUs) right inside Antigravity's **left sidebar** and **side pane**.
 
