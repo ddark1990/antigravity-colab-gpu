@@ -1,5 +1,8 @@
 # Changelog
 
+## v1.0.1 — 2026-12-12
+- **MCP Spec & Trust Hygiene:** Declared explicit `ToolAnnotations` (`readOnlyHint`, `destructiveHint`, `idempotentHint`, `openWorldHint`) on all 14 MCP tools, clarified subprocess/`colab exec` tool descriptions, added an offline `pytest` unit test suite covering all 14 tools, and added the M8ven Verified Publisher badge.
+
 ## v1.0.0 — 2026-12-07
 - **Pure GPU Monitor & Cost-Control Cockpit:** Clean 3-tab monochrome layout (**Overview**, **Sessions & Logs**, **Activity Feed**), custom vector plugin icon (`assets/logo.svg`), 4 hero KPI cards, read-only Compute Runway cards with active-tier highlights, and a live-billing Active VM guard with 1-click **Stop VM** / **Stop ALL VMs**.
 - **Live GPU, VRAM, System RAM & `/content` Disk Telemetry:** Real-time `nvidia-smi` (GPU %, VRAM, temp, power), RAM & `/content` disk headroom bars, top processes, graceful **Kernel BUSY** detection while long jobs run, and passive **Idle-Burn Warning** badges with configurable threshold (`5 / 10 / 15 / 30 min`).
