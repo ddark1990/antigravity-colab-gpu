@@ -223,3 +223,20 @@ def test_colab_open_local(tmp_path):
 
     missing = srv.colab_open_local(str(tmp_path / "does_not_exist" / "deep" / "file.bin"))
     assert missing.structuredContent["ok"] is False
+
+
+def test_transient_timeout_does_not_falsely_report_logged_out():
+    prev = srv._LAST_GOOD_USAGE
+    try:
+        srv._LAST_GOOD_USAGE = {"balance": 123.45, "rate_per_hr": 0.0, "active_assignments": 0, "raw": ""}
+        with mock.patch.object(srv, "_find_colab_exe", return_value="/usr/bin/colab"), \
+             mock.patch.object(srv, "_run_colab", side_effect=[(124, "Timed out after 25s"), (0, ""), (0, "0.1.0")]), \
+             mock.patch.object(srv, "_get_account_info", return_value={"email": "dev@example.com", "expires_in": "45m"}), \
+             mock.patch.object(srv, "_scan_cli_history", return_value=([], [], {})):
+            snap = srv._collect_snapshot()
+        assert snap["authenticated"] is True
+        assert snap["usage"]["balance"] == 123.45
+        assert "Not signed in" not in (snap["error"] or "")
+        assert "timed out" in (snap["error"] or "").lower()
+    finally:
+        srv._LAST_GOOD_USAGE = prev

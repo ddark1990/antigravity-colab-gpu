@@ -81,6 +81,11 @@ APP_ONLY_META = {
 _BURN_HISTORY: list[dict[str, Any]] = []
 _ACCOUNT_CACHE: dict[str, Any] = {"ts": 0.0, "data": None}
 _TELEMETRY_CACHE: dict[str, dict[str, Any]] = {}
+_LAST_GOOD_USAGE: dict[str, Any] | None = None
+_AUTH_ERR_RE = re.compile(
+    r"(not signed|not logged|unauthori[sz]ed|invalid_grant|oauth|login|authenticate|no credentials|401)",
+    re.IGNORECASE,
+)
 
 
 def _strip_ansi(s: str) -> str:
@@ -920,12 +925,32 @@ def _collect_snapshot() -> dict[str, Any]:
             "error": "google-colab-cli is not installed. Run: uv tool install google-colab-cli && colab whoami",
         }
 
-    u_rc, u_raw = _run_colab("usage", timeout=15)
-    s_rc, s_raw = _run_colab("sessions", timeout=15)
+    global _LAST_GOOD_USAGE
+    u_rc, u_raw = _run_colab("usage", timeout=25)
+    s_rc, s_raw = _run_colab("sessions", timeout=20)
     usage = _parse_usage(u_raw)
     ui_cfg = _load_ui_settings()
     sessions = _parse_sessions(s_raw)
-    authenticated = (u_rc == 0 and usage["balance"] is not None)
+    account = _get_account_info()
+
+    transient_err: str | None = None
+    if u_rc == 0 and usage["balance"] is not None:
+        _LAST_GOOD_USAGE = dict(usage)
+        authenticated = True
+    else:
+        looks_like_auth_err = bool(_AUTH_ERR_RE.search(u_raw or "")) and not account.get("email")
+        if not looks_like_auth_err and (u_rc == 124 or account.get("email") or _LAST_GOOD_USAGE is not None):
+            # Transient timeout / network hiccup while signed in — do not falsely claim logged out.
+            authenticated = True
+            if _LAST_GOOD_USAGE is not None:
+                usage = dict(_LAST_GOOD_USAGE)
+            transient_err = (
+                "Colab CLI request timed out (network busy) — showing last known balance and retrying automatically."
+                if u_rc == 124
+                else f"Temporary Colab CLI error ({(u_raw or 'retry').splitlines()[0][:120]}) — retrying automatically."
+            )
+        else:
+            authenticated = False
     active_names = {s["name"] for s in sessions}
     # Prune telemetry cache for stopped sessions
     for k in list(_TELEMETRY_CACHE.keys()):
@@ -958,14 +983,14 @@ def _collect_snapshot() -> dict[str, Any]:
         if len(_BURN_HISTORY) > 60:
             del _BURN_HISTORY[:-60]
 
-    err = None
+    err = transient_err
     if not authenticated:
         err = "Not signed in to Google Colab CLI. Run `colab whoami` in a terminal to complete one-time OAuth."
 
     return {
         "cli_installed": True,
         "authenticated": authenticated,
-        "account": _get_account_info(),
+        "account": account,
         "updated": now_label,
         "usage": usage,
         "rollover": _compute_rollover_buckets(usage["balance"], ui_cfg),
@@ -991,6 +1016,8 @@ def _summary_text(snap: dict[str, Any]) -> str:
         return snap["error"] or "Colab CLI not authenticated."
     u = snap["usage"]
     bal = u["balance"]
+    if bal is None:
+        return snap.get("error") or "Colab usage temporarily unavailable; retrying."
     rate = u["rate_per_hr"]
     active = u["active_assignments"]
     sess_str = ", ".join(f"{s['name']} ({s['gpu']})" for s in snap["sessions"]) or "none"
